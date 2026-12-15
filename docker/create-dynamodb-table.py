@@ -7,7 +7,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 TABLE = os.environ["AWS_DYNAMODB_TABLE"]
-client = boto3.client("dynamodb")
+client = boto3.client("dynamodb", region_name=os.environ.get("AWS_REGION", "us-east-1"))
 
 for attempt in range(1, 31):
     try:
