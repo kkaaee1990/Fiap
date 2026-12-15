@@ -2,9 +2,20 @@
 
 ## 1. Validação local (docker-compose)
 
+**Windows (PowerShell, com Docker Desktop aberto):**
+
+```powershell
+.\scripts\testar-local.ps1          # sobe o compose, roda o teste de fumaça e derruba tudo
+.\scripts\testar-local.ps1 -Manter  # idem, mas mantém o ambiente no ar
+```
+
+Se o PowerShell bloquear scripts: `powershell -ExecutionPolicy Bypass -File .\scripts\testar-local.ps1`.
+
+**Linux, macOS ou Git Bash/WSL:**
+
 ```bash
 docker compose up -d --build --wait   # sobe os 3 serviços e as dependências locais
-./scripts/smoke-test.sh               # health + cadastro/listagem em cada serviço
+./scripts/smoke-test.sh               # health, conteúdo das respostas e evento no SQS
 docker compose down -v
 ```
 
