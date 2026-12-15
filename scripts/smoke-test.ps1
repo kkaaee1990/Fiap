@@ -1,4 +1,4 @@
-<#
+﻿<#
  Teste de fumaça do docker-compose para Windows (PowerShell). Equivale ao scripts/smoke-test.sh.
  Pré-requisito: ambiente no ar (docker compose up -d --build --wait).
 #>

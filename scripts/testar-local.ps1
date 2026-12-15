@@ -1,4 +1,4 @@
-<#
+﻿<#
  Sobe o docker-compose e executa o teste de fumaça no Windows.
  Uso (PowerShell, na raiz do projeto):   .\scripts\testar-local.ps1
  Opção:  -Manter   não derruba o ambiente ao final
