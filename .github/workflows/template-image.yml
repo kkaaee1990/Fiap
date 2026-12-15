@@ -1,0 +1,187 @@
+name: "🐳 Template · Imagem (versão, build, trivy, ECR)"
+
+on:
+  workflow_call:
+    inputs:
+      service-name:
+        description: "Nome do microsserviço (também é o repositório no ECR)"
+        required: true
+        type: string
+      working-dir:
+        description: "Diretório do serviço no repositório (ex.: ngo-service)"
+        required: true
+        type: string
+      environment:
+        description: "Ambiente de destino (DEV, STG, PRD), usado na escolha dos secrets AWS"
+        required: true
+        type: string
+      push-image:
+        description: "Publica a imagem no ECR"
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      AWS_ACCESS_KEY_ID_DEV:
+        required: false
+      AWS_SECRET_ACCESS_KEY_DEV:
+        required: false
+      AWS_SESSION_TOKEN_DEV:
+        required: false
+      AWS_ACCESS_KEY_ID_STG:
+        required: false
+      AWS_SECRET_ACCESS_KEY_STG:
+        required: false
+      AWS_SESSION_TOKEN_STG:
+        required: false
+      AWS_ACCESS_KEY_ID_PRD:
+        required: false
+      AWS_SECRET_ACCESS_KEY_PRD:
+        required: false
+      AWS_SESSION_TOKEN_PRD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  TRIVY_VERSION: v0.76.2
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Auto-version: calcula a versão semântica a partir dos Conventional Commits
+  # ---------------------------------------------------------------------------
+  version:
+    name: "🔖 Auto-version"
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.calc.outputs.version }}
+      image-tag: ${{ steps.calc.outputs.image-tag }}
+      release: ${{ steps.calc.outputs.release }}
+    steps:
+      - name: 📥 Checkout (histórico completo)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 🔖 Calcular versão
+        id: calc
+        env:
+          SERVICE: ${{ inputs.service-name }}
+          WORKING_DIR: ${{ inputs.working-dir }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          version=$(.github/scripts/next-version.sh)
+
+          # Release (tag limpa vX.Y.Z): somente PRD a partir da main.
+          # Demais casos recebem sufixo, ex.: v1.2.0-dev.57
+          if [ "$ENVIRONMENT" = "PRD" ] && [ "$REF_NAME" = "main" ] && [ "$EVENT_NAME" != "pull_request" ]; then
+            release=true
+            image_tag="v${version}"
+          else
+            release=false
+            image_tag="v${version}-${ENVIRONMENT,,}.${RUN_NUMBER}"
+          fi
+
+          {
+            echo "version=$version"
+            echo "image-tag=$image_tag"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+          echo "Versão $version → tag da imagem \`$image_tag\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # Build, scan e publicação
+  # ---------------------------------------------------------------------------
+  image:
+    name: "🐳 Build, Trivy e ECR"
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # necessário para criar a tag de versão
+    env:
+      LOCAL_IMAGE: ${{ inputs.service-name }}:${{ needs.version.outputs.image-tag }}
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 🔍 Lint do Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: ${{ inputs.working-dir }}/Dockerfile
+          failure-threshold: warning
+
+      - name: 🐳 Build da imagem
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker build --pull \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${VERSION}" \
+            --tag "$LOCAL_IMAGE" \
+            "${{ inputs.working-dir }}"
+
+      - name: 🛡️ Scan da imagem (trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          format: table
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: 🔧 Configurar credenciais AWS
+        if: inputs.push-image
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          aws-access-key-id:     ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', inputs.environment)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', inputs.environment)] }}
+          aws-session-token:     ${{ secrets[format('AWS_SESSION_TOKEN_{0}', inputs.environment)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🐳 Login no Amazon ECR
+        if: inputs.push-image
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - name: 🐳 Push para o ECR
+        if: inputs.push-image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          REPOSITORY: ${{ inputs.service-name }}
+          IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
+        run: |
+          if ! aws ecr describe-repositories --repository-names "$REPOSITORY" >/dev/null; then
+            echo "::error::Repositório ECR '$REPOSITORY' inacessível. Crie-o (Terraform) e confira as credenciais do ambiente ${{ inputs.environment }}."
+            exit 1
+          fi
+
+          # Reexecuções não sobrescrevem uma imagem já publicada (tags imutáveis).
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "A imagem $REPOSITORY:$IMAGE_TAG já existe; push ignorado."
+          else
+            docker tag "$LOCAL_IMAGE" "$REGISTRY/$REPOSITORY:$IMAGE_TAG"
+            docker push "$REGISTRY/$REPOSITORY:$IMAGE_TAG"
+          fi
+          echo "Imagem publicada: \`$REGISTRY/$REPOSITORY:$IMAGE_TAG\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🏷️ Criar tag de versão no Git
+        if: inputs.push-image && needs.version.outputs.release == 'true'
+        env:
+          TAG: ${{ inputs.service-name }}/v${{ needs.version.outputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "A tag $TAG já existe."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi

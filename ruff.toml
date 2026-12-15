@@ -1,0 +1,3 @@
+# Conjunto de regras explícito: não muda quando o ruff altera os padrões
+[lint]
+select = ["E4", "E7", "E9", "F", "B"]

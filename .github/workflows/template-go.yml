@@ -1,0 +1,88 @@
+name: "🔵 Template · Go"
+
+on:
+  workflow_call:
+    inputs:
+      service-name:
+        required: true
+        type: string
+      working-dir:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+      push-image:
+        required: false
+        type: boolean
+        default: false
+      go-version:
+        required: false
+        type: string
+        default: "1.27"
+
+permissions:
+  contents: read
+
+jobs:
+  go-ms:
+    name: "🧪 Qualidade · ${{ inputs.service-name }}"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-dir }}
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔧 Setup Go ${{ inputs.go-version }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ inputs.go-version }}
+          check-latest: true
+          cache: false
+
+      # O repositório ainda não versiona o go.sum (veja docs/ci-cd.md)
+      - name: 📦 Resolver módulos
+        run: |
+          go mod tidy
+          go mod download
+
+      - name: 🔍 Lint (golangci-lint)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: ${{ inputs.working-dir }}
+
+      - name: 🧪 Testes (go test)
+        run: go test -race -cover ./...
+
+      - name: 🔍 SAST (gosec)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity medium ./...
+
+      - name: 🔍 SCA, segredos e configuração (trivy fs)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: fs
+          scan-ref: ${{ inputs.working-dir }}
+          format: table
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  image:
+    name: "🐳 Imagem"
+    needs: go-ms
+    permissions:
+      contents: write
+    uses: ./.github/workflows/template-image.yml
+    with:
+      service-name: ${{ inputs.service-name }}
+      working-dir: ${{ inputs.working-dir }}
+      environment: ${{ inputs.environment }}
+      push-image: ${{ inputs.push-image }}
+    secrets: inherit
