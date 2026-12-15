@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -42,6 +43,9 @@ func main() {
 
 	// Usado pelo HEALTHCHECK do Docker: a imagem distroless não tem curl.
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			log.Fatalf("PORT inválida: %q", port)
+		}
 		if err := probe("http://127.0.0.1:" + port + "/health"); err != nil {
 			log.Fatalf("healthcheck falhou: %v", err)
 		}
@@ -94,11 +98,11 @@ func probe(url string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil) // #nosec G704 -- URL fixa em 127.0.0.1, porta validada
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := http.DefaultClient.Do(req) // #nosec G704 -- URL fixa em 127.0.0.1, porta validada
 	if err != nil {
 		return err
 	}

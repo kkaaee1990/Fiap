@@ -137,6 +137,18 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
+      - name: 🔐 Validar secrets AWS
+        if: inputs.push-image
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          KEY_ID: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', inputs.environment)] }}
+          SECRET_KEY: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', inputs.environment)] }}
+        run: |
+          if [ -z "$KEY_ID" ] || [ -z "$SECRET_KEY" ]; then
+            echo "::error title=Secrets AWS ausentes::Cadastre AWS_ACCESS_KEY_ID_${ENVIRONMENT}, AWS_SECRET_ACCESS_KEY_${ENVIRONMENT} e AWS_SESSION_TOKEN_${ENVIRONMENT} em Settings → Secrets and variables → Actions. O build e o scan da imagem já passaram; falta apenas o push."
+            exit 1
+          fi
+
       - name: 🔧 Configurar credenciais AWS
         if: inputs.push-image
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
