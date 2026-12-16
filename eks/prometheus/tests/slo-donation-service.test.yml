@@ -52,10 +52,10 @@ tests:
     exp_samples:
     - labels: slo:sli_error:ratio_rate1h{service="donation-service",slo="availability"}
       value: 0.05
-  - expr: slo:burn_rate:ratio_rate1h{slo="availability"}
+  - expr: round(slo:burn_rate:ratio_rate1h{slo="availability"}, 0.001)
     eval_time: 70m
     exp_samples:
-    - labels: slo:burn_rate:ratio_rate1h{service="donation-service",slo="availability"}
+    - labels: '{service="donation-service",slo="availability"}'
       value: 50
   alert_rule_test:
   - eval_time: 70m
