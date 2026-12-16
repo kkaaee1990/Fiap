@@ -37,7 +37,7 @@
 - Logs: cada linha traz `trace_id=… span_id=…`, permitindo sair de um erro no Loki direto para o trace.
 
 ## 4. Dashboards Provisionados (`SolidaryTech - Phase 5`)
-1. `SolidaryTech - SRE Golden Metrics, SLOs & Error Budget`
+1. `SolidaryTech · SRE — SLOs e Error Budget (donation-service)` (ver [docs/sre](../docs/sre/README.md))
 2. `SolidaryTech - Distributed Traces (Tempo)`
 3. `HTTP Metrics (Go + Flask)`
 4. `Services Metrics (CPU / Memory / Network)`

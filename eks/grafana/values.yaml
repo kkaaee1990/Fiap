@@ -75,13 +75,17 @@ datasources:
   datasources.yaml:
     apiVersion: 1
     datasources:
+      # uid fixo: os dashboards referenciam os datasources por uid
       - name: alertmanager
-        type: prometheus
+        uid: alertmanager
+        type: alertmanager
         access: proxy
         url: http://prometheus-alertmanager.monitoring.svc.cluster.local:9093
         jsonData:
-          skipTlsVerify: true
+          implementation: prometheus
+          handleGrafanaManagedAlerts: false
       - name: loki
+        uid: loki
         type: loki
         access: proxy
         url: http://loki-gateway.monitoring.svc.cluster.local
@@ -89,24 +93,27 @@ datasources:
           skipTlsVerify: true
           derivedFields:
             - datasourceUid: tempo
-              matcherRegex: 'trace_id":\s*"([a-fA-F0-9]+)'
+              matcherRegex: 'trace_id(?:=|":\s*")([a-fA-F0-9]{32})'
               name: trace_id
               url: '$${__value.raw}'
               urlDisplayLabel: View Trace
               internalLink: tempo
             - datasourceUid: tempo
-              matcherRegex: 'span_id":\s*"([a-fA-F0-9]+)'
+              matcherRegex: 'span_id(?:=|":\s*")([a-fA-F0-9]{16})'
               name: span_id
               url: '$${__value.raw}'
               urlDisplayLabel: View Span
               internalLink: tempo
       - name: prometheus
+        uid: prometheus
         type: prometheus
+        isDefault: true
         access: proxy
         url: http://prometheus-server.monitoring.svc.cluster.local
         jsonData:
           skipTlsVerify: true
       - name: tempo
+        uid: tempo
         type: tempo
         access: proxy
         url: http://tempo.monitoring.svc.cluster.local:3200

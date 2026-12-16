@@ -1,0 +1,116 @@
+# Testes unitários das regras SLO (promtool test rules) — executados no CI
+# Gere/atualize as regras com docs/sre/tools/generate_rules.py
+rule_files:
+- recording.yml
+- alerting.yml
+evaluation_interval: 1m
+tests:
+- name: 'Tráfego saudável: SLI zerado e nenhum alerta de burn rate'
+  interval: 1m
+  input_series:
+  - series: http_requests_total{service="donation-service",path="/donations",method="POST",status="201"}
+    values: 0+100x80
+  - series: http_request_duration_seconds_bucket{service="donation-service",path="/donations",method="POST",status="201",le="0.3"}
+    values: 0+100x80
+  - series: http_request_duration_seconds_count{service="donation-service",path="/donations",method="POST",status="201"}
+    values: 0+100x80
+  - series: up{service="donation-service"}
+    values: 1x80
+  promql_expr_test:
+  - expr: slo:sli_error:ratio_rate1h{slo="availability"}
+    eval_time: 70m
+    exp_samples:
+    - labels: slo:sli_error:ratio_rate1h{service="donation-service",slo="availability"}
+      value: 0
+  - expr: slo:sli_error:ratio_rate1h{slo="latency"}
+    eval_time: 70m
+    exp_samples:
+    - labels: slo:sli_error:ratio_rate1h{service="donation-service",slo="latency"}
+      value: 0
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: DonationServiceAvailabilityFastBurn
+    exp_alerts: []
+  - eval_time: 70m
+    alertname: DonationServiceLatencyFastBurn
+    exp_alerts: []
+  - eval_time: 70m
+    alertname: DonationServiceDown
+    exp_alerts: []
+- name: 'Incidente de disponibilidade: 5% de 5xx queima o budget 50x → page'
+  interval: 1m
+  input_series:
+  - series: http_requests_total{service="donation-service",path="/donations",method="POST",status="201"}
+    values: 0+95x80
+  - series: http_requests_total{service="donation-service",path="/donations",method="POST",status="503"}
+    values: 0+5x80
+  - series: up{service="donation-service"}
+    values: 1x80
+  promql_expr_test:
+  - expr: slo:sli_error:ratio_rate1h{slo="availability"}
+    eval_time: 70m
+    exp_samples:
+    - labels: slo:sli_error:ratio_rate1h{service="donation-service",slo="availability"}
+      value: 0.05
+  - expr: slo:burn_rate:ratio_rate1h{slo="availability"}
+    eval_time: 70m
+    exp_samples:
+    - labels: slo:burn_rate:ratio_rate1h{service="donation-service",slo="availability"}
+      value: 50
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: DonationServiceAvailabilityFastBurn
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        service: donation-service
+        slo: availability
+        team: sre
+      exp_annotations:
+        summary: Disponibilidade do donation-service consumindo o Error Budget 14.4x mais rápido que o sustentável
+        description: 'Burn rate > 14.4x nas janelas de 1h e 5m (2% do budget mensal em 1h). Taxa de eventos ruins em 1h: 5% (SLO 99.9%).'
+        runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-availability.md
+        dashboard: solidarytech-sre-slo
+- name: 'Degradação de latência: 10% acima de 300 ms → SlowBurn (6x), sem FastBurn (14,4x)'
+  interval: 1m
+  input_series:
+  - series: http_request_duration_seconds_bucket{service="donation-service",path="/donations",method="POST",status="201",le="0.3"}
+    values: 0+90x80
+  - series: http_request_duration_seconds_count{service="donation-service",path="/donations",method="POST",status="201"}
+    values: 0+100x80
+  - series: up{service="donation-service"}
+    values: 1x80
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: DonationServiceLatencyFastBurn
+    exp_alerts: []
+  - eval_time: 70m
+    alertname: DonationServiceLatencySlowBurn
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        service: donation-service
+        slo: latency
+        team: sre
+      exp_annotations:
+        summary: Latência do donation-service consumindo o Error Budget 6x mais rápido que o sustentável
+        description: 'Burn rate > 6x nas janelas de 6h e 30m (5% do budget mensal em 6h). Taxa de eventos ruins em 6h: 10% (SLO 99%).'
+        runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-latency.md
+        dashboard: solidarytech-sre-slo
+- name: 'Serviço fora do ar: nenhum alvo respondendo'
+  interval: 1m
+  input_series:
+  - series: up{service="donation-service",pod="donation-service-a"}
+    values: '0x10'
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: DonationServiceDown
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        service: donation-service
+        team: sre
+      exp_annotations:
+        summary: Nenhum pod do donation-service respondendo ao Prometheus
+        description: Todos os alvos de scrape do donation-service estão fora (ou não existem) há 2 minutos.
+        runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/donation-service-down.md

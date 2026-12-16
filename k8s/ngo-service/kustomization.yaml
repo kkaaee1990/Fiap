@@ -10,10 +10,17 @@ labels:
     includeSelectors: false
 
 resources:
-  - configmap.yaml
   - deployment.yaml
   - service.yaml
   - hpa.yaml
+
+configMapGenerator:
+  - name: ngo-service-config
+    envs:
+      - config.env
+    options:
+      labels:
+        app.kubernetes.io/name: ngo-service
 
 # A tag é atualizada automaticamente pelo CI (template-image.yml → job "GitOps")
 # a cada imagem publicada no ECR a partir da main. Não edite manualmente.

@@ -5,9 +5,10 @@ Não existe `kubectl apply` manual nem no pipeline: o Git é a fonte da verdade.
 
 ```
 k8s/
-├── ngo-service/        Deployment · Service · ConfigMap · HPA
-├── donation-service/   Deployment · Service · ConfigMap · HPA · PDB   (hot path)
-└── volunteer-service/  Deployment · Service · ConfigMap · HPA
+├── ngo-service/        Deployment · Service · ConfigMap (config.env) · HPA
+├── donation-service/   Deployment · Service · ConfigMap (config.env) · HPA · PDB   (hot path)
+├── volunteer-service/  Deployment · Service · ConfigMap (config.env) · HPA
+└── load-test/          Job k6 (aplicado manualmente, fora do Argo CD) — ver docs/sre
 argocd/
 ├── values.yaml         Helm do Argo CD (instalado por .github/workflows/argocd.yml)
 ├── root-app.yaml       App of Apps — aponta para argocd/apps/
@@ -21,6 +22,14 @@ argocd/
 3. O job **🐙 GitOps** grava a nova tag em `k8s/<serviço>/kustomization.yaml` (commit `chore(gitops): … [skip ci]`).
 4. O Argo CD detecta o commit (até 60s) e faz o rolling update (`maxUnavailable: 0`).
 5. `selfHeal: true` desfaz qualquer alteração manual no cluster; `prune: true` remove o que sair do Git.
+
+## Configuração (ConfigMap)
+
+As variáveis de cada serviço ficam em `k8s/<serviço>/config.env` e viram o ConfigMap
+`<serviço>-config-<hash>` via `configMapGenerator`. Como o nome muda a cada alteração, **um commit
+no `config.env` dispara o rollout dos pods automaticamente**, sem `kubectl rollout restart`.
+O `donation-service` também tem as chaves de injeção de falhas (`FAULT_ERROR_RATE`, `FAULT_LATENCY_MS`),
+usadas no game day de SRE ([docs/sre](../docs/sre/README.md#8-game-day--demonstração-do-ciclo-completo-vídeo)).
 
 ## Rightsizing (valores iniciais — Fase 5 / FinOps)
 
