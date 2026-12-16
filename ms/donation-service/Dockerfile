@@ -4,12 +4,11 @@
 FROM golang:1.27-alpine AS builder
 
 WORKDIR /src
-COPY go.* ./
+# Dependências primeiro: a camada só é refeita quando go.mod/go.sum mudam
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
 COPY *.go ./
-# "go mod tidy" completa o go.mod/go.sum. Depois de versionar o go.sum,
-# troque por "go mod download" (antes do COPY *.go) para builds reproduzíveis.
-RUN go mod tidy \
-    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/donation-service .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/donation-service .
 
 # ---- runtime: imagem distroless, sem shell e sem root ----
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime

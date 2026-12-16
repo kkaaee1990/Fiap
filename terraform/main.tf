@@ -1,21 +1,21 @@
 ### MODULE NETWORK
 module "network" {
-  source                          = "./modules/network"
-  vpc_cidr_block                  = var.vpc_cidr_block
-  vpc_instance_tenancy            = var.vpc_instance_tenancy
-  subnets                         = var.subnets
-  create_nat_gateway                 = var.create_nat_gateway
-  vpc_name                        = var.vpc_name
-  environment                     = var.environment
-  igw_name                        = var.igw_name
-  eip_name                        = var.eip_name
-  nat_gateway_name                = var.nat_gateway_name
-  route_table_public_name         = var.route_table_public_name
-  route_table_private_name        = var.route_table_private_name
-  security_group_private_name        = var.security_group_private_name
-  security_group_private_description = var.security_group_private_description
-  security_group_public_name         = var.security_group_public_name
-  security_group_public_description  = var.security_group_public_description
+  source                               = "./modules/network"
+  vpc_cidr_block                       = var.vpc_cidr_block
+  vpc_instance_tenancy                 = var.vpc_instance_tenancy
+  subnets                              = var.subnets
+  create_nat_gateway                   = var.create_nat_gateway
+  vpc_name                             = var.vpc_name
+  environment                          = var.environment
+  igw_name                             = var.igw_name
+  eip_name                             = var.eip_name
+  nat_gateway_name                     = var.nat_gateway_name
+  route_table_public_name              = var.route_table_public_name
+  route_table_private_name             = var.route_table_private_name
+  security_group_private_name          = var.security_group_private_name
+  security_group_private_description   = var.security_group_private_description
+  security_group_public_name           = var.security_group_public_name
+  security_group_public_description    = var.security_group_public_description
   security_group_private_ingress_rules = var.security_group_private_ingress_rules
   security_group_public_ingress_rules  = var.security_group_public_ingress_rules
 }

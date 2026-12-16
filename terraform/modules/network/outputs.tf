@@ -57,7 +57,7 @@ output "rds_subnet_ids" {
 
 output "private_vm_subnet_ids" {
   description = "Sub-redes privadas de uso geral (pve): runner self-hosted e outras VMs internas"
-  value       = [
+  value = [
     aws_subnet.subnets["snet-prod-pve-1a"].id,
     aws_subnet.subnets["snet-prod-pve-1b"].id,
   ]
