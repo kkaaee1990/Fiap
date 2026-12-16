@@ -29,7 +29,7 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
-COPY app.py .
+COPY app.py telemetry.py ./
 
 # UID numérico permite usar runAsNonRoot no Kubernetes
 USER 10001:10001
@@ -38,4 +38,4 @@ EXPOSE 8083
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['PORT'] + '/health', timeout=3)"]
 
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT} --workers ${WEB_CONCURRENCY:-2} --threads 4 --worker-tmp-dir /dev/shm --access-logfile - app:app"]
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT} --workers ${WEB_CONCURRENCY:-1} --threads ${GUNICORN_THREADS:-4} --worker-tmp-dir /dev/shm --access-logfile - app:app"]

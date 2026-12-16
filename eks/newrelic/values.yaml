@@ -56,8 +56,9 @@ nr-ebpf-agent:
   enabled: true
 
 k8s-agents-operator:
-  # k8s-agents-operator.enabled -- Install the [`k8s-agents-operator` chart](https://github.com/newrelic/k8s-agents-operator/tree/main/charts/k8s-agents-operator)
-  enabled: true
+  # Desativado: os 3 serviços enviam traces via OpenTelemetry (SDK no código → Alloy → New Relic OTLP).
+  # O operator não instrumenta Go e duplicaria os traces dos serviços Python.
+  enabled: false
 
 newrelic-k8s-metrics-adapter:
   # newrelic-k8s-metrics-adapter.enabled -- Install the [`newrelic-k8s-metrics-adapter.` chart](https://github.com/newrelic/newrelic-k8s-metrics-adapter/tree/main/charts/newrelic-k8s-metrics-adapter) (Beta)

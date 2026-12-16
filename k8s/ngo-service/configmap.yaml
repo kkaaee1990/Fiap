@@ -6,4 +6,10 @@ metadata:
     app.kubernetes.io/name: ngo-service
 data:
   PORT: "8081"
-  WEB_CONCURRENCY: "2"
+  # 1 worker por pod: métricas consistentes no /metrics; a escala é feita pelo HPA
+  WEB_CONCURRENCY: "1"
+  # OpenTelemetry → Grafana Alloy (repassa traces ao Tempo e ao New Relic)
+  OTEL_SERVICE_NAME: ngo-service
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy.monitoring.svc.cluster.local:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_SAMPLER: parentbased_always_on

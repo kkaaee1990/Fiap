@@ -281,10 +281,25 @@ jobs:
           helm repo add grafana https://grafana.github.io/helm-charts
           helm repo update grafana
 
+      - name: 🔐 Secret do New Relic para o Alloy (OTLP)
+        env:
+          NEW_RELIC_LICENSE_KEY: ${{ secrets.NEW_RELIC_LICENSE_KEY }}
+        run: |
+          kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
+          if [ -z "$NEW_RELIC_LICENSE_KEY" ]; then
+            echo "::warning title=New Relic::NEW_RELIC_LICENSE_KEY vazio: traces irão só para o Tempo."
+            exit 0
+          fi
+          kubectl create secret generic newrelic-otlp -n ${{ env.NAMESPACE }} \
+            --from-literal=license-key="$NEW_RELIC_LICENSE_KEY" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
       - name: 📦 Install Alloy
         working-directory: eks/alloy
         run: |
           helm upgrade --install alloy  --version 1.15.0 grafana/alloy --namespace ${{ env.NAMESPACE }} --create-namespace --values values.yaml
+          # O config-reloader está desligado: reinicia para carregar o novo config.alloy
+          kubectl -n ${{ env.NAMESPACE }} rollout restart deployment/alloy
 
   install-tempo:
     name: "📦 Install tempo"
