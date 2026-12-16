@@ -346,11 +346,6 @@ variable "github_runner_pat" {
   sensitive   = true
   default     = ""
   description = "PAT fine-grained (Administration: Read and write) — via TF_VAR_github_runner_pat / secret GH_RUNNER_PAT"
-
-  validation {
-    condition     = !var.github_runner_enabled || length(var.github_runner_pat) > 0
-    error_message = "github_runner_enabled = true exige github_runner_pat (secret GH_RUNNER_PAT)."
-  }
 }
 
 variable "github_runner_name" {

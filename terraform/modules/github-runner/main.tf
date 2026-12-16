@@ -23,6 +23,13 @@ resource "aws_ssm_parameter" "github_pat" {
   type        = "SecureString"
   value       = var.github_runner_pat
 
+  lifecycle {
+    precondition {
+      condition     = length(var.github_runner_pat) > 0
+      error_message = "github_runner_enabled = true exige o PAT (secret GH_RUNNER_PAT → TF_VAR_github_runner_pat)."
+    }
+  }
+
   tags = {
     Name        = "github-runner-pat"
     Environment = var.environment
