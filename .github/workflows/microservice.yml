@@ -1,0 +1,164 @@
+name: "📦 Micro service"
+
+on:
+  push:
+    branches: [develop, staging, main]
+    paths:
+      - "ngo-service/**"
+      - "donation-service/**"
+      - "volunteer-service/**"
+      - "ruff.toml"
+      - ".github/scripts/**"
+      - ".github/workflows/microservice.yml"
+      - ".github/workflows/template-*.yml"
+  pull_request:
+    branches: [develop, staging, main]
+    paths:
+      - "ngo-service/**"
+      - "donation-service/**"
+      - "volunteer-service/**"
+      - "ruff.toml"
+      - ".github/scripts/**"
+      - ".github/workflows/microservice.yml"
+      - ".github/workflows/template-*.yml"
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Serviço a executar"
+        required: true
+        type: choice
+        default: all
+        options: [all, ngo-service, donation-service, volunteer-service]
+      environment:
+        description: "Ambiente de destino"
+        required: true
+        type: choice
+        default: DEV
+        options: [DEV, STG, PRD]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Não cancela execuções que podem estar publicando imagens
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: "🔍 Detectar mudanças"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      ngo: ${{ steps.filter.outputs.ngo }}
+      donation: ${{ steps.filter.outputs.donation }}
+      volunteer: ${{ steps.filter.outputs.volunteer }}
+      environment: ${{ steps.resolve.outputs.environment }}
+      push: ${{ steps.resolve.outputs.push }}
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔍 Resolver ambiente
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENV: ${{ inputs.environment }}
+          REF_NAME: ${{ github.ref_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # develop → DEV, staging → STG, main → PRD (em PR vale a branch de destino)
+          branch="$REF_NAME"
+          [ "$EVENT_NAME" = "pull_request" ] && branch="$BASE_REF"
+          case "$branch" in
+            main)    environment=PRD ;;
+            staging) environment=STG ;;
+            *)       environment=DEV ;;
+          esac
+          [ "$EVENT_NAME" = "workflow_dispatch" ] && environment="$INPUT_ENV"
+
+          # Só publica no ECR em push/dispatch nas branches de ambiente (nunca em PR)
+          push=false
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            case "$REF_NAME" in develop|staging|main) push=true ;; esac
+          fi
+          echo "environment=$environment" >> "$GITHUB_OUTPUT"
+          echo "push=$push" >> "$GITHUB_OUTPUT"
+
+      - name: 🔍 Filtrar caminhos alterados
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            ngo:
+              - 'ngo-service/**'
+              - 'ruff.toml'
+              - '.github/scripts/**'
+              - '.github/workflows/*.yml'
+            donation:
+              - 'donation-service/**'
+              - '.github/scripts/**'
+              - '.github/workflows/*.yml'
+            volunteer:
+              - 'volunteer-service/**'
+              - 'ruff.toml'
+              - '.github/scripts/**'
+              - '.github/workflows/*.yml'
+
+  # ===========================================================================
+  # Python
+  # ===========================================================================
+  ngo-service:
+    name: "🐍 ngo-service"
+    needs: changes
+    if: |
+      needs.changes.outputs.ngo == 'true'
+      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","ngo-service"]'), inputs.service))
+    permissions:
+      contents: write
+    uses: ./.github/workflows/template-python.yml
+    with:
+      service-name: ngo-service
+      working-dir: ngo-service
+      environment: ${{ needs.changes.outputs.environment }}
+      push-image: ${{ needs.changes.outputs.push == 'true' }}
+    secrets: inherit
+
+  volunteer-service:
+    name: "🐍 volunteer-service"
+    needs: changes
+    if: |
+      needs.changes.outputs.volunteer == 'true'
+      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","volunteer-service"]'), inputs.service))
+    permissions:
+      contents: write
+    uses: ./.github/workflows/template-python.yml
+    with:
+      service-name: volunteer-service
+      working-dir: volunteer-service
+      environment: ${{ needs.changes.outputs.environment }}
+      push-image: ${{ needs.changes.outputs.push == 'true' }}
+    secrets: inherit
+
+  # ===========================================================================
+  # Go
+  # ===========================================================================
+  donation-service:
+    name: "🔵 donation-service"
+    needs: changes
+    if: |
+      needs.changes.outputs.donation == 'true'
+      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","donation-service"]'), inputs.service))
+    permissions:
+      contents: write
+    uses: ./.github/workflows/template-go.yml
+    with:
+      service-name: donation-service
+      working-dir: donation-service
+      environment: ${{ needs.changes.outputs.environment }}
+      push-image: ${{ needs.changes.outputs.push == 'true' }}
+    secrets: inherit

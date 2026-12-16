@@ -1,0 +1,223 @@
+name: Terraform Pipeline
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform-pipeline.yml"
+  push:
+    branches: [main]
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform-pipeline.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target stack
+        required: true
+        type: choice
+        options: [dev, dr]
+        default: dev
+      operation:
+        description: Terraform operation
+        required: true
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+      confirm_destroy:
+        description: Type DESTROY to confirm a destroy operation
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  terraform-plan:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.operation == 'plan' || inputs.operation == 'apply' || (inputs.operation == 'destroy' && inputs.confirm_destroy == 'DESTROY') }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    env:
+      TF_VAR_rds_password_auth_db: ${{ secrets.RDS_PASSWORD_AUTH_DB }}
+      TF_VAR_rds_password_flags_db: ${{ secrets.RDS_PASSWORD_FLAGS_DB }}
+      TF_VAR_rds_password_targeting_db: ${{ secrets.RDS_PASSWORD_TARGETING_DB }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.0
+
+      - name: Terraform validate
+        shell: bash
+        run: |
+          validation_dir="$(mktemp -d)"
+          cp ./*.tf "$validation_dir/"
+          cp -R modules "$validation_dir/modules"
+          rm "$validation_dir/backend.tf"
+          terraform -chdir="$validation_dir" init -backend=false
+          terraform -chdir="$validation_dir" validate
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.TF_STATE_REGION }}
+
+      - name: Terraform init
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          TF_STATE_REGION: ${{ vars.TF_STATE_REGION }}
+          TF_STATE_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+        run: >-
+          terraform init -reconfigure
+          -backend-config="bucket=$TF_STATE_BUCKET"
+          -backend-config="key=solidarytech/$TF_STATE_ENVIRONMENT/terraform.tfstate"
+          -backend-config="region=$TF_STATE_REGION"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+
+      - name: Terraform plan (automatic on PR and push to main)
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        run: terraform plan -var-file="environment/dev.tfvars"
+
+      - name: Terraform plan only
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'plan' }}
+        run: terraform plan -var-file="environment/${{ inputs.environment }}.tfvars"
+
+      - name: Terraform plan for apply
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'apply' }}
+        run: terraform plan -var-file="environment/${{ inputs.environment }}.tfvars" -out=tfplan
+
+      - name: Terraform plan destroy
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'destroy' && inputs.confirm_destroy == 'DESTROY' }}
+        run: terraform plan -destroy -var-file="environment/${{ inputs.environment }}.tfvars" -out=tfplan-destroy
+
+      - name: Save apply plan
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'apply' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}-apply
+          path: terraform/tfplan
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Save destroy plan
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'destroy' && inputs.confirm_destroy == 'DESTROY' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}-destroy
+          path: terraform/tfplan-destroy
+          if-no-files-found: error
+          retention-days: 1
+
+  terraform-apply:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'apply' }}
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+    environment: terraform-apply
+    defaults:
+      run:
+        working-directory: terraform
+    env:
+      TF_VAR_rds_password_auth_db: ${{ secrets.RDS_PASSWORD_AUTH_DB }}
+      TF_VAR_rds_password_flags_db: ${{ secrets.RDS_PASSWORD_FLAGS_DB }}
+      TF_VAR_rds_password_targeting_db: ${{ secrets.RDS_PASSWORD_TARGETING_DB }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.0
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.TF_STATE_REGION }}
+
+      - name: Terraform init
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          TF_STATE_REGION: ${{ vars.TF_STATE_REGION }}
+        run: >-
+          terraform init -reconfigure
+          -backend-config="bucket=$TF_STATE_BUCKET"
+          -backend-config="key=solidarytech/${{ inputs.environment }}/terraform.tfstate"
+          -backend-config="region=$TF_STATE_REGION"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+
+      - name: Download approved plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}-apply
+          path: terraform
+
+      - name: Terraform apply
+        run: terraform apply -auto-approve tfplan
+
+  terraform-destroy:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'destroy' && inputs.confirm_destroy == 'DESTROY' }}
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+    environment: terraform-destroy
+    defaults:
+      run:
+        working-directory: terraform
+    env:
+      TF_VAR_rds_password_auth_db: ${{ secrets.RDS_PASSWORD_AUTH_DB }}
+      TF_VAR_rds_password_flags_db: ${{ secrets.RDS_PASSWORD_FLAGS_DB }}
+      TF_VAR_rds_password_targeting_db: ${{ secrets.RDS_PASSWORD_TARGETING_DB }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.0
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.TF_STATE_REGION }}
+
+      - name: Terraform init
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          TF_STATE_REGION: ${{ vars.TF_STATE_REGION }}
+        run: >-
+          terraform init -reconfigure
+          -backend-config="bucket=$TF_STATE_BUCKET"
+          -backend-config="key=solidarytech/${{ inputs.environment }}/terraform.tfstate"
+          -backend-config="region=$TF_STATE_REGION"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+
+      - name: Download approved destroy plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}-destroy
+          path: terraform
+
+      - name: Terraform destroy
+        run: terraform apply -auto-approve tfplan-destroy

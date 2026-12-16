@@ -1,0 +1,149 @@
+{
+  "uid": "solidarytech-sre-slo",
+  "title": "SolidaryTech - SRE Golden Metrics, SLOs & Error Budget",
+  "tags": [
+    "solidarytech",
+    "phase5",
+    "sre",
+    "slo"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "SLI Disponibilidade - donation-service (SLO: 99.9%)",
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (1 - (sum(rate(http_requests_total{service=\"donation-service\", status=~\"5..\"}[30m])) / clamp_min(sum(rate(http_requests_total{service=\"donation-service\"}[30m])), 0.001)))"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Error Budget Restante (SLO 99.9% / 30d)",
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 8,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (1 - ((sum(increase(http_requests_total{service=\"donation-service\", status=~\"5..\"}[30d])) / clamp_min(sum(increase(http_requests_total{service=\"donation-service\"}[30d])), 1)) / 0.001))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "SLI Latencia p95 - donation-service (SLO < 300ms)",
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{service=\"donation-service\"}[5m])) by (le))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Trafego (RPS) e Erros 5xx por Microsservico",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "{{service}} RPS",
+          "expr": "sum by (service) (rate(http_requests_total{namespace=\"application\"}[5m]))"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "{{service}} 5xx/s",
+          "expr": "sum by (service) (rate(http_requests_total{namespace=\"application\", status=~\"5..\"}[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Latencia p95 por Microsservico",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "{{service}} p95",
+          "expr": "histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket{namespace=\"application\"}[5m])))"
+        }
+      ]
+    }
+  ]
+}

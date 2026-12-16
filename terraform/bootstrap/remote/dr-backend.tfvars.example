@@ -1,0 +1,6 @@
+# Use the same versioned state bucket; DR uses a separate key.
+bucket       = "REPLACE_WITH_YOUR_UNIQUE_TFSTATE_BUCKET"
+key          = "solidarytech/dr/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true

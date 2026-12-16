@@ -1,0 +1,92 @@
+{
+  "uid": "solidarytech-traces",
+  "title": "SolidaryTech - Distributed Traces (Tempo)",
+  "tags": [
+    "solidarytech",
+    "phase5",
+    "tempo",
+    "traces"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "type": "custom",
+        "label": "Microservice",
+        "query": "donation-service,ngo-service,volunteer-service",
+        "current": {
+          "text": "donation-service",
+          "value": "donation-service"
+        },
+        "options": [
+          {
+            "text": "donation-service",
+            "value": "donation-service",
+            "selected": true
+          },
+          {
+            "text": "ngo-service",
+            "value": "ngo-service",
+            "selected": false
+          },
+          {
+            "text": "volunteer-service",
+            "value": "volunteer-service",
+            "selected": false
+          }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "traces",
+      "title": "Trace Search - $service (Hot Path & Microservices)",
+      "gridPos": {
+        "h": 14,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{resource.service.name=\"$service\"}",
+          "limit": 20
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "traces",
+      "title": "Slow & Error Traces (> 500ms or Error Status)",
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{resource.service.name=~\"donation-service|ngo-service|volunteer-service\" && (duration > 500ms || status = error)}",
+          "limit": 20
+        }
+      ]
+    }
+  ]
+}

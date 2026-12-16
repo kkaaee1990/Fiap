@@ -1,0 +1,6 @@
+# Create this bucket in AWS Academy first; do not commit credentials.
+bucket       = "REPLACE_WITH_YOUR_UNIQUE_TFSTATE_BUCKET"
+key          = "solidarytech/dev/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true
