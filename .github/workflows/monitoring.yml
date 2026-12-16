@@ -1,16 +1,8 @@
 name: "🔧 Install Monitoring Stack"
 
 on:
+  # Só em push/dispatch: estes workflows instalam no cluster e não devem rodar em PR não revisado
   push:
-    branches: [ develop, staging, main ]
-    paths:
-      - 'eks/alloy/**'
-      - 'eks/grafana/**'
-      - 'eks/loki/**'
-      - 'eks/prometheus/**'
-      - 'eks/tempo/**'
-      - '.github/workflows/monitoring.yml'
-  pull_request:
     branches: [ develop, staging, main ]
     paths:
       - 'eks/alloy/**'
@@ -52,7 +44,7 @@ jobs:
       environment: ${{ steps.resolve.outputs.ENV }}
     steps:
       - name: 📥 Checkout (full history)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -71,7 +63,7 @@ jobs:
 
       - name: 🔍 Filter changed paths
         id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
             alloy:
@@ -97,10 +89,9 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'grafana'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -108,7 +99,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.14.4
 
@@ -132,12 +123,29 @@ jobs:
           GRAFANA_DB_USER: ${{ secrets.GRAFANA_DB_USER }}
           # Mesma senha usada pelo Terraform no RDS do Grafana
           GRAFANA_DB_PASSWORD: ${{ secrets.GRAFANA_DB_PASSWORD || secrets.RDS_PASSWORD_GRAFANA_DB }}
+          GRAFANA_ADMIN_USER: ${{ secrets.GRAFANA_ADMIN_USER }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
         run: |
           kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
-          kubectl apply -f secrets.yaml
-          if [ -n "$GRAFANA_DB_PASSWORD" ]; then
-            kubectl patch secret grafana-secrets -n ${{ env.NAMESPACE }} --type merge -p "{\"stringData\":{\"postgres-user\":\"${GRAFANA_DB_USER:-grafana}\",\"postgres-password\":\"$GRAFANA_DB_PASSWORD\"}}"
+
+          # Segredos do Grafana vêm dos GitHub Secrets (nada de senha versionada no Git).
+          # Sem GRAFANA_ADMIN_PASSWORD: reaproveita a senha atual do cluster ou gera uma aleatória.
+          current=$(kubectl -n ${{ env.NAMESPACE }} get secret grafana-secrets \
+            -o jsonpath='{.data.admin-password}' 2>/dev/null | base64 -d || true)
+          ADMIN_PASSWORD="${GRAFANA_ADMIN_PASSWORD:-$current}"
+          [ -n "$ADMIN_PASSWORD" ] || ADMIN_PASSWORD=$(openssl rand -base64 24)
+          echo "::add-mask::$ADMIN_PASSWORD"
+          if [ -z "$GRAFANA_DB_PASSWORD" ]; then
+            echo "::error title=Grafana::Cadastre RDS_PASSWORD_GRAFANA_DB (ou GRAFANA_DB_PASSWORD) nos GitHub Secrets."
+            exit 1
           fi
+          kubectl create secret generic grafana-secrets -n ${{ env.NAMESPACE }} \
+            --from-literal=admin-user="${GRAFANA_ADMIN_USER:-admin}" \
+            --from-literal=admin-password="$ADMIN_PASSWORD" \
+            --from-literal=postgres-user="${GRAFANA_DB_USER:-grafana}" \
+            --from-literal=postgres-password="$GRAFANA_DB_PASSWORD" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
           kubectl apply -f dashboards.yaml
           HELM_EXTRA_ARGS=""
           if [ -z "$GRAFANA_DB_HOST" ]; then
@@ -163,10 +171,9 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'prometheus'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -174,7 +181,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.14.4
 
@@ -208,10 +215,9 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'loki'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -219,7 +225,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.14.4
 
@@ -253,10 +259,9 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'alloy'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -264,7 +269,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.14.4
 
@@ -313,10 +318,9 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'tempo'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -324,7 +328,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.14.4
 

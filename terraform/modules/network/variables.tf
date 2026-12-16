@@ -64,12 +64,12 @@ variable "security_group_public_description" {
 
 variable "security_group_private_ingress_rules" {
   type = list(object({
-    description     = string
-    from_port       = number
-    to_port         = number
-    protocol        = string
-    cidr_blocks     = optional(list(string), [])
-    security_groups = optional(list(string), [])
+    description               = string
+    from_port                 = number
+    to_port                   = number
+    protocol                  = string
+    cidr_blocks               = optional(list(string), [])
+    security_groups           = optional(list(string), [])
     use_public_security_group = optional(bool, false)
   }))
   default     = []

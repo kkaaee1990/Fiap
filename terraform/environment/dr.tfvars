@@ -5,10 +5,10 @@ environment = "Production"
 aws_region = "us-west-2"
 
 ### NETWORK
-vpc_name               = "vpc-solidary-dr"
-vpc_cidr_block         = "10.20.0.0/16"
-vpc_instance_tenancy   = "default"
-create_nat_gateway = true
+vpc_name             = "vpc-solidary-dr"
+vpc_cidr_block       = "10.20.0.0/16"
+vpc_instance_tenancy = "default"
+create_nat_gateway   = true
 subnets = {
   "snet-prod-aks-1a" = { cidr = "10.20.0.0/23", az = "us-west-2a" }
   "snet-prod-aks-1b" = { cidr = "10.20.2.0/23", az = "us-west-2b" }
@@ -22,11 +22,11 @@ security_group_private_name        = "solidary-dr-private"
 security_group_private_description = "Security group for private network"
 security_group_public_name         = "solidary-dr-public"
 security_group_public_description  = "Security group for public network"
-igw_name                        = "igw-solidary-dr"
-eip_name                        = "eip-nat-solidary-dr"
-nat_gateway_name                = "nat-solidary-dr"
-route_table_public_name         = "rt-solidary-dr-public"
-route_table_private_name        = "rt-solidary-dr-private"
+igw_name                           = "igw-solidary-dr"
+eip_name                           = "eip-nat-solidary-dr"
+nat_gateway_name                   = "nat-solidary-dr"
+route_table_public_name            = "rt-solidary-dr-public"
+route_table_private_name           = "rt-solidary-dr-private"
 
 security_group_private_ingress_rules = [
   {

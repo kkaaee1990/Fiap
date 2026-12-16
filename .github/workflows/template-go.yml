@@ -42,13 +42,24 @@ jobs:
         with:
           go-version: ${{ inputs.go-version }}
           check-latest: true
-          cache: false
+          cache: true
+          cache-dependency-path: ${{ inputs.working-dir }}/go.sum
 
-      # O repositório ainda não versiona o go.sum (veja docs/ci-cd.md)
-      - name: 📦 Resolver módulos
+      # go.mod e go.sum versionados = builds reproduzíveis. Se estiverem desatualizados,
+      # o job falha e imprime o conteúdo esperado para facilitar o commit.
+      - name: 📦 Módulos Go (go.mod/go.sum em dia)
         run: |
+          cp go.mod /tmp/go.mod.orig
+          if [ -f go.sum ]; then cp go.sum /tmp/go.sum.orig; else : > /tmp/go.sum.orig; fi
           go mod tidy
-          go mod download
+          if ! cmp -s go.mod /tmp/go.mod.orig || ! cmp -s go.sum /tmp/go.sum.orig; then
+            echo "::error title=go.mod/go.sum desatualizados::Rode 'go mod tidy' em ${{ inputs.working-dir }} e faça commit do go.mod e do go.sum."
+            echo "===== go.mod esperado ====="; cat go.mod
+            echo "===== go.sum esperado ====="; cat go.sum
+            echo "===== fim ====="
+            exit 1
+          fi
+          go mod verify
 
       - name: 🔍 Lint (golangci-lint)
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0

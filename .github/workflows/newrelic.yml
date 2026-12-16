@@ -1,12 +1,8 @@
 name: "🔧 Install New Relic"
 
 on:
+  # Só em push/dispatch: estes workflows instalam no cluster e não devem rodar em PR não revisado
   push:
-    branches: [ develop, staging, main ]
-    paths:
-      - 'eks/newrelic/**'
-      - '.github/workflows/newrelic.yml'
-  pull_request:
     branches: [ develop, staging, main ]
     paths:
       - 'eks/newrelic/**'
@@ -28,7 +24,7 @@ jobs:
       environment: ${{ steps.resolve.outputs.ENV }}
     steps:
       - name: 📥 Checkout (full history)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -55,10 +51,9 @@ jobs:
       KSM_IMAGE_VERSION: "v2.13.0"
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -66,7 +61,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.14.4
 
