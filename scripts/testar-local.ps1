@@ -6,6 +6,7 @@
 param([switch]$Manter)
 $ErrorActionPreference = 'Continue'   # evita que a saída de erro do docker encerre o script
 Set-Location (Join-Path $PSScriptRoot '..')
+$env:COMPOSE_FILE = 'docker/docker-compose.yml'
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     Write-Host 'Docker não encontrado. Instale o Docker Desktop: https://www.docker.com/products/docker-desktop' -ForegroundColor Red
@@ -41,6 +42,6 @@ if (-not $Manter) {
     Write-Host '==> Derrubando o ambiente...' -ForegroundColor Cyan
     docker compose down -v
 } else {
-    Write-Host 'Ambiente mantido no ar. Para derrubar: docker compose down -v' -ForegroundColor Cyan
+    Write-Host 'Ambiente mantido no ar. Para derrubar: docker compose -f docker/docker-compose.yml down -v' -ForegroundColor Cyan
 }
 exit $resultado

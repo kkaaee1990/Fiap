@@ -4,21 +4,21 @@ on:
   push:
     branches: [develop, staging, main]
     paths:
-      - "ngo-service/**"
-      - "donation-service/**"
-      - "volunteer-service/**"
+      - "ms/ngo-service/**"
+      - "ms/donation-service/**"
+      - "ms/volunteer-service/**"
       - "ruff.toml"
-      - ".github/scripts/**"
+      - "scripts/next-version.sh"
       - ".github/workflows/microservice.yml"
       - ".github/workflows/template-*.yml"
   pull_request:
     branches: [develop, staging, main]
     paths:
-      - "ngo-service/**"
-      - "donation-service/**"
-      - "volunteer-service/**"
+      - "ms/ngo-service/**"
+      - "ms/donation-service/**"
+      - "ms/volunteer-service/**"
       - "ruff.toml"
-      - ".github/scripts/**"
+      - "scripts/next-version.sh"
       - ".github/workflows/microservice.yml"
       - ".github/workflows/template-*.yml"
   workflow_dispatch:
@@ -95,18 +95,18 @@ jobs:
         with:
           filters: |
             ngo:
-              - 'ngo-service/**'
+              - 'ms/ngo-service/**'
               - 'ruff.toml'
-              - '.github/scripts/**'
+              - 'scripts/next-version.sh'
               - '.github/workflows/*.yml'
             donation:
-              - 'donation-service/**'
-              - '.github/scripts/**'
+              - 'ms/donation-service/**'
+              - 'scripts/next-version.sh'
               - '.github/workflows/*.yml'
             volunteer:
-              - 'volunteer-service/**'
+              - 'ms/volunteer-service/**'
               - 'ruff.toml'
-              - '.github/scripts/**'
+              - 'scripts/next-version.sh'
               - '.github/workflows/*.yml'
 
   # ===========================================================================
@@ -123,7 +123,7 @@ jobs:
     uses: ./.github/workflows/template-python.yml
     with:
       service-name: ngo-service
-      working-dir: ngo-service
+      working-dir: ms/ngo-service
       environment: ${{ needs.changes.outputs.environment }}
       push-image: ${{ needs.changes.outputs.push == 'true' }}
     secrets: inherit
@@ -139,7 +139,7 @@ jobs:
     uses: ./.github/workflows/template-python.yml
     with:
       service-name: volunteer-service
-      working-dir: volunteer-service
+      working-dir: ms/volunteer-service
       environment: ${{ needs.changes.outputs.environment }}
       push-image: ${{ needs.changes.outputs.push == 'true' }}
     secrets: inherit
@@ -158,7 +158,7 @@ jobs:
     uses: ./.github/workflows/template-go.yml
     with:
       service-name: donation-service
-      working-dir: donation-service
+      working-dir: ms/donation-service
       environment: ${{ needs.changes.outputs.environment }}
       push-image: ${{ needs.changes.outputs.push == 'true' }}
     secrets: inherit

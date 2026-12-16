@@ -1,5 +1,8 @@
-# Validação local dos 3 microsserviços:  docker compose up --build
-# Credenciais abaixo são apenas locais; sobrescreva via .env (veja .env.example).
+# Validação local dos 3 microsserviços (rodar na raiz do repositório):
+#   docker compose -f docker/docker-compose.yml up --build
+# Credenciais abaixo são apenas locais; sobrescreva via docker/.env (veja docker/.env.example).
+
+name: solidarytech
 
 x-aws-local: &aws-local
   AWS_REGION: us-east-1
@@ -8,7 +11,7 @@ x-aws-local: &aws-local
 
 services:
   ngo-service:
-    build: ./ngo-service
+    build: ../ms/ngo-service
     image: ngo-service:local
     environment:
       PORT: "8081"
@@ -21,7 +24,7 @@ services:
     networks: [solidarytech]
 
   donation-service:
-    build: ./donation-service
+    build: ../ms/donation-service
     image: donation-service:local
     environment:
       <<: *aws-local
@@ -39,7 +42,7 @@ services:
     networks: [solidarytech]
 
   volunteer-service:
-    build: ./volunteer-service
+    build: ../ms/volunteer-service
     image: volunteer-service:local
     environment:
       <<: *aws-local
@@ -63,7 +66,7 @@ services:
       - "127.0.0.1:5442:5432"
     volumes:
       - ngo-db-data:/var/lib/postgresql/data
-      - ./ngo-service/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../ms/ngo-service/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ngo -d ngo_db"]
       interval: 5s
@@ -81,7 +84,7 @@ services:
       - "127.0.0.1:5443:5432"
     volumes:
       - donation-db-data:/var/lib/postgresql/data
-      - ./donation-service/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../ms/donation-service/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U donation -d donation_db"]
       interval: 5s
@@ -96,7 +99,7 @@ services:
       - "127.0.0.1:9324:9324"
       - "127.0.0.1:9325:9325"
     volumes:
-      - ./docker/elasticmq.conf:/opt/elasticmq.conf:ro
+      - ./elasticmq/elasticmq.conf:/opt/elasticmq.conf:ro
     networks: [solidarytech]
 
   # DynamoDB local em memória (os dados somem ao derrubar o contêiner)
@@ -109,7 +112,7 @@ services:
 
   # Tarefa única: cria a tabela usando a imagem do próprio volunteer-service (já tem boto3)
   dynamodb-init:
-    build: ./volunteer-service
+    build: ../ms/volunteer-service
     image: volunteer-service:local
     entrypoint: ["python", "/init/create-dynamodb-table.py"]
     environment:
@@ -117,7 +120,7 @@ services:
       AWS_DYNAMODB_TABLE: SolidaryTechVolunteers
       AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:8000
     volumes:
-      - ./docker/create-dynamodb-table.py:/init/create-dynamodb-table.py:ro
+      - ./dynamodb/create-dynamodb-table.py:/init/create-dynamodb-table.py:ro
     depends_on:
       - dynamodb
     restart: "no"

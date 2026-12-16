@@ -4,22 +4,16 @@ on:
   push:
     branches: [develop, staging, main]
     paths:
-      - "docker-compose.yml"
+      - "ms/**"
       - "docker/**"
       - "scripts/smoke-test.sh"
-      - "ngo-service/**"
-      - "donation-service/**"
-      - "volunteer-service/**"
       - ".github/workflows/compose-smoke.yml"
   pull_request:
     branches: [develop, staging, main]
     paths:
-      - "docker-compose.yml"
+      - "ms/**"
       - "docker/**"
       - "scripts/smoke-test.sh"
-      - "ngo-service/**"
-      - "donation-service/**"
-      - "volunteer-service/**"
       - ".github/workflows/compose-smoke.yml"
   workflow_dispatch:
 
@@ -29,6 +23,9 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  COMPOSE_FILE: docker/docker-compose.yml
 
 jobs:
   compose:

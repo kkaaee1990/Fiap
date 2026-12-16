@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       working-dir:
-        description: "Diretório do serviço no repositório (ex.: ngo-service)"
+        description: "Diretório do serviço no repositório (ex.: ms/ngo-service)"
         required: true
         type: string
       environment:
@@ -75,7 +75,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          version=$(.github/scripts/next-version.sh)
+          version=$(scripts/next-version.sh)
 
           # Release (tag limpa vX.Y.Z): somente PRD a partir da main.
           # Demais casos recebem sufixo, ex.: v1.2.0-dev.57

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Teste de fumaça do docker-compose:
-#   docker compose up -d --build --wait && ./scripts/smoke-test.sh
+#   docker compose -f docker/docker-compose.yml up -d --build --wait && ./scripts/smoke-test.sh
 # Confere status HTTP, conteúdo das respostas e a entrega do evento no SQS.
 set -uo pipefail
 
