@@ -31,7 +31,8 @@ Plataforma de microsserviços que conecta ONGs a doadores e voluntários, operad
 | `terraform/` | IaC de toda a AWS, com tags FinOps, ambientes `dev` e `dr` (us-west-2) | [`terraform/README.md`](terraform/README.md) |
 | `k8s/` | Manifestos Kustomize (Deployment, Service, ConfigMap, HPA, PDB) | [`k8s/README.md`](k8s/README.md) |
 | `argocd/` | Instalação do Argo CD, AppProject e Applications (GitOps) | [`k8s/README.md`](k8s/README.md) |
-| `eks/` | Stack de observabilidade (Helm values e dashboards do Grafana) | [`eks/README-OBSERVABILITY.md`](eks/README-OBSERVABILITY.md) |
+| `eks/` | Stack de observabilidade (Helm values, regras de SLO e dashboards do Grafana) | [`eks/README-OBSERVABILITY.md`](eks/README-OBSERVABILITY.md) |
+| `docs/sre/` | SLIs, SLOs, SLA, política de Error Budget, alertas, MTTR e runbooks | [`docs/sre/README.md`](docs/sre/README.md) |
 | `scripts/` | Versionamento semântico e testes de fumaça | — |
 | `.github/workflows/` | Pipelines de CI/CD, DevSecOps, Terraform, GitOps e instalação da stack | ver abaixo |
 
@@ -42,6 +43,7 @@ Plataforma de microsserviços que conecta ONGs a doadores e voluntários, operad
 | 📦 Micro service | `ms/**` | Lint, testes, SAST (gosec/bandit), Trivy (fs e imagem), hadolint, build, push no ECR e **atualização GitOps** |
 | 🧩 Compose smoke test | `ms/**`, `docker/**` | Sobe o docker-compose e valida as APIs, as métricas e o evento no SQS |
 | ✅ GitOps · Validação | `k8s/**`, `argocd/**` | `kustomize build` + kubeconform + `trivy config` |
+| 📈 Observabilidade · Validação | `eks/prometheus/**`, `eks/grafana/**` | promtool (check + testes das regras de SLO), amtool e JSON dos dashboards |
 | Terraform Pipeline | `terraform/**` | fmt, Trivy IaC, validate, plan; apply/destroy manuais com aprovação |
 | 🐙 Install Argo CD | manual / `argocd/values.yaml` | Instala o Argo CD e registra o App of Apps |
 | 🔧 Install Monitoring Stack | `eks/**` | Prometheus, Grafana, Loki, Alloy e Tempo |

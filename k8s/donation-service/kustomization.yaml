@@ -10,11 +10,18 @@ labels:
     includeSelectors: false
 
 resources:
-  - configmap.yaml
   - deployment.yaml
   - service.yaml
   - hpa.yaml
   - pdb.yaml
+
+configMapGenerator:
+  - name: donation-service-config
+    envs:
+      - config.env
+    options:
+      labels:
+        app.kubernetes.io/name: donation-service
 
 # A tag é atualizada automaticamente pelo CI (template-image.yml → job "GitOps")
 # a cada imagem publicada no ECR a partir da main. Não edite manualmente.
