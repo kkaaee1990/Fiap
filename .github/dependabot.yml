@@ -1,0 +1,41 @@
+# Mantém as actions fixadas por SHA e as dependências atualizadas (PRs semanais agrupados)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
+    directory: /ms/donation-service
+    schedule:
+      interval: weekly
+    groups:
+      opentelemetry:
+        patterns: ["go.opentelemetry.io/*"]
+
+  - package-ecosystem: pip
+    directories:
+      - /ms/ngo-service
+      - /ms/volunteer-service
+    schedule:
+      interval: weekly
+    groups:
+      opentelemetry:
+        patterns: ["opentelemetry-*"]
+
+  - package-ecosystem: docker
+    directories:
+      - /ms/ngo-service
+      - /ms/donation-service
+      - /ms/volunteer-service
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: terraform
+    directory: /terraform
+    schedule:
+      interval: weekly
