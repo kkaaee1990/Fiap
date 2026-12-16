@@ -16,6 +16,14 @@ configReloader:
   enabled: false
 
 alloy:
+  # Chave de ingestão do New Relic (secret criado pelo workflow monitoring.yml)
+  extraEnv:
+    - name: NEW_RELIC_LICENSE_KEY
+      valueFrom:
+        secretKeyRef:
+          name: newrelic-otlp
+          key: license-key
+          optional: true
   resources:
     requests:
       cpu: 100m
@@ -81,12 +89,34 @@ alloy:
         format = "logfmt"
       }
       
+      // ---------------------------------------------------------------
+      // Traces e métricas OTLP dos microsserviços (OpenTelemetry SDK)
+      //   traces  → Tempo (Grafana) + New Relic (APM / Distributed Tracing)
+      //   métricas → Prometheus (receiver OTLP)
+      // ---------------------------------------------------------------
       otelcol.receiver.otlp "default" {
         http {
           endpoint = "0.0.0.0:4318"
         }
         output {
-          traces  = [otelcol.exporter.otlphttp.default.input]
+          traces  = [otelcol.processor.memory_limiter.default.input]
+          metrics = [otelcol.processor.memory_limiter.default.input]
+        }
+      }
+
+      otelcol.processor.memory_limiter "default" {
+        check_interval = "1s"
+        limit_percentage = 80
+        spike_limit_percentage = 20
+        output {
+          traces  = [otelcol.processor.batch.default.input]
+          metrics = [otelcol.processor.batch.default.input]
+        }
+      }
+
+      otelcol.processor.batch "default" {
+        output {
+          traces  = [otelcol.exporter.otlphttp.default.input, otelcol.exporter.otlphttp.newrelic.input]
           metrics = [otelcol.exporter.otlphttp.prometheus.input]
         }
       }
@@ -107,6 +137,17 @@ alloy:
           tls {
             insecure = true
             insecure_skip_verify = true
+          }
+        }
+      }
+
+      // New Relic aceita OTLP nativo (região US: otlp.nr-data.net)
+      otelcol.exporter.otlphttp "newrelic" {
+        client {
+          endpoint    = "https://otlp.nr-data.net"
+          compression = "gzip"
+          headers     = {
+            "api-key" = sys.env("NEW_RELIC_LICENSE_KEY"),
           }
         }
       }

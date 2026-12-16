@@ -36,6 +36,11 @@ expect "doacao: listar"     'Maria'               http://localhost:8082/donation
 expect "voluntario: inscrever" '"ngo_id":1' -H "$json" -d '{"name":"Joao","email":"joao@teste.org","ngo_id":1}' http://localhost:8083/volunteers
 expect "voluntario: listar"    'joao@teste.org' http://localhost:8083/volunteers/1
 
+# Métricas Prometheus com os nomes consultados pelos dashboards (SRE / Golden Metrics)
+expect "metricas: donation-service" 'http_requests_total{method="POST",path="/donations",status="201"}' http://localhost:8082/metrics
+expect "metricas: ngo-service"      'flask_http_request_total{method="POST",status="201"}'                http://localhost:8081/metrics
+expect "metricas: volunteer-service" 'flask_http_request_total{method="POST",status="201"}'               http://localhost:8083/metrics
+
 # O evento é publicado em segundo plano: aguarda até 20s a mensagem aparecer na fila.
 queue='http://localhost:9324/000000000000/solidarytech-donations'
 for _ in $(seq 1 20); do

@@ -7,12 +7,16 @@ import boto3
 from flask import Flask, request, jsonify
 from dotenv import load_dotenv
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+from telemetry import configure_logging, init_telemetry
+
+configure_logging()
 log = logging.getLogger(__name__)
 
 load_dotenv()
 
 app = Flask(__name__)
+# Antes do boto3: a instrumentação do botocore gera spans das chamadas ao DynamoDB
+metrics = init_telemetry(app, "volunteer-service", botocore=True)
 
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 DYNAMODB_TABLE = os.getenv("AWS_DYNAMODB_TABLE")

@@ -7,12 +7,16 @@ from flask import Flask, request, jsonify
 from dotenv import load_dotenv
 import logging
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+from telemetry import configure_logging, init_telemetry
+
+configure_logging()
 log = logging.getLogger(__name__)
 
 load_dotenv()
 
 app = Flask(__name__)
+# Antes do pool: a instrumentação do psycopg2 precisa envolver as conexões criadas por ele
+metrics = init_telemetry(app, "ngo-service", psycopg2=True)
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:

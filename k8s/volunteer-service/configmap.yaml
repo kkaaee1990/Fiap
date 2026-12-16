@@ -6,6 +6,12 @@ metadata:
     app.kubernetes.io/name: volunteer-service
 data:
   PORT: "8083"
-  WEB_CONCURRENCY: "2"
+  # 1 worker por pod: métricas consistentes no /metrics; a escala é feita pelo HPA
+  WEB_CONCURRENCY: "1"
   AWS_REGION: us-east-1
   AWS_DYNAMODB_TABLE: SolidaryTechVolunteers
+  # OpenTelemetry → Grafana Alloy (repassa traces ao Tempo e ao New Relic)
+  OTEL_SERVICE_NAME: volunteer-service
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy.monitoring.svc.cluster.local:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_SAMPLER: parentbased_always_on

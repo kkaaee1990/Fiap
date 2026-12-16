@@ -1,4 +1,4 @@
-<#
+﻿<#
  Teste de fumaça do docker-compose para Windows (PowerShell). Equivale ao scripts/smoke-test.sh.
  Pré-requisito: ambiente no ar (docker compose -f docker/docker-compose.yml up -d --build --wait).
 #>
@@ -43,6 +43,11 @@ Verificar 'doacao: listar' 'GET' 'http://localhost:8082/donations' '' 200 'Maria
 
 Verificar 'voluntario: inscrever' 'POST' 'http://localhost:8083/volunteers' '{"name":"Joao","email":"joao@teste.org","ngo_id":1}' 201 '"ngo_id":1'
 Verificar 'voluntario: listar' 'GET' 'http://localhost:8083/volunteers/1' '' 200 'joao@teste.org'
+
+# Métricas Prometheus com os nomes consultados pelos dashboards (SRE / Golden Metrics)
+Verificar 'metricas: donation-service' 'GET' 'http://localhost:8082/metrics' '' 200 'http_requests_total{method="POST",path="/donations",status="201"}'
+Verificar 'metricas: ngo-service' 'GET' 'http://localhost:8081/metrics' '' 200 'flask_http_request_total{method="POST",status="201"}'
+Verificar 'metricas: volunteer-service' 'GET' 'http://localhost:8083/metrics' '' 200 'flask_http_request_total{method="POST",status="201"}'
 
 # O evento é publicado em segundo plano: aguarda até 20s a mensagem aparecer na fila.
 $fila = 'http://localhost:9324/000000000000/solidarytech-donations?Action=GetQueueAttributes&AttributeName.1=ApproximateNumberOfMessages'

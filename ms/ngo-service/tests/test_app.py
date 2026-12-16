@@ -69,3 +69,15 @@ def test_list_ngos_database_error(ctx):
     client, _, _, cursor = ctx
     cursor.execute.side_effect = RuntimeError("falha")
     assert client.get("/ngos").status_code == 500
+
+
+def test_metrics_endpoint(ctx):
+    """As métricas saem com os nomes usados nos dashboards; /health não entra no SLI."""
+    client, *_ = ctx
+    client.get("/health")
+    client.post("/ngos", json={"name": "ONG"})
+    body = client.get("/metrics").get_data(as_text=True)
+    assert 'flask_http_request_total{method="POST",status="400"} 1.0' in body
+    assert "flask_http_request_duration_seconds_bucket" in body
+    assert 'endpoint="create_ngo"' in body
+    assert 'endpoint="health"' not in body

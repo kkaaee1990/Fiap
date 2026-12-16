@@ -99,4 +99,3 @@ jobs:
             --values values.yaml \
             --set global.licenseKey="$NEW_RELIC_LICENSE_KEY" \
             --set global.cluster="${EKS_CLUSTER_NAME:-eks-solidarytech}"
-          kubectl apply -f instrumentation.yaml
