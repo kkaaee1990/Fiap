@@ -36,9 +36,9 @@ module "sqs" {
 ### MODULE RDS
 locals {
   rds_db_passwords = {
-    "ngo_db"        = var.rds_password_auth_db
-    "donations_db"  = var.rds_password_flags_db
-    "volunteers_db" = var.rds_password_targeting_db
+    "ngo_db"       = var.rds_password_ngo_db
+    "donations_db" = var.rds_password_donation_db
+    "grafana_db"   = var.rds_password_grafana_db
   }
 
   rds_instances = [for db in var.rds_database_instances : {
@@ -63,6 +63,10 @@ module "rds" {
   rds_subnet_ids             = module.network.rds_subnet_ids
   rds_vpc_security_group_ids = [module.network.sg_private_id]
   rds_apply_immediately      = var.rds_apply_immediately
+
+  rds_backup_retention_period = var.rds_backup_retention_period
+  rds_multi_az                = var.rds_multi_az
+  rds_deletion_protection     = var.rds_deletion_protection
 }
 
 ### MODULE EKS
@@ -90,10 +94,21 @@ module "dynamodb" {
   dynamodb_hash_key       = var.dynamodb_hash_key
   dynamodb_range_key      = var.dynamodb_range_key
   dynamodb_attributes     = var.dynamodb_attributes
+
+  dynamodb_global_secondary_indexes = var.dynamodb_global_secondary_indexes
+  dynamodb_point_in_time_recovery   = var.dynamodb_point_in_time_recovery
 }
 
 ### MODULE REDIS
+# Opcional: nenhum microsserviço usa Redis hoje (ver recomendação FinOps no README)
+moved {
+  from = module.redis
+  to   = module.redis[0]
+}
+
 module "redis" {
+  count = var.create_redis ? 1 : 0
+
   source                     = "./modules/redis"
   environment                = var.environment
   redis_cluster_id           = var.redis_cluster_id
@@ -112,4 +127,27 @@ module "ecr" {
   source           = "./modules/ecr"
   environment      = var.environment
   ecr_repositories = var.ecr_repositories
+}
+
+### MODULE GITHUB RUNNER (self-hosted, dentro da VPC)
+# O endpoint do EKS é privado: workflows que usam kubectl/helm (Argo CD, monitoring,
+# New Relic) precisam de um runner com rota interna até a API do cluster.
+module "github_runner" {
+  count  = var.github_runner_enabled ? 1 : 0
+  source = "./modules/github-runner"
+
+  environment           = var.environment
+  runner_name           = var.github_runner_name
+  github_repository     = var.github_repository
+  github_runner_pat     = var.github_runner_pat
+  runner_labels         = var.github_runner_labels
+  runner_version        = var.github_runner_version
+  kubectl_version       = var.github_runner_kubectl_version
+  instance_type         = var.github_runner_instance_type
+  root_volume_size      = var.github_runner_root_volume_size
+  subnet_id             = module.network.private_vm_subnet_ids[0]
+  security_group_ids    = [module.network.sg_private_id]
+  instance_profile_name = var.github_runner_instance_profile
+
+  depends_on = [module.network]
 }

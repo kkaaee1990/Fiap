@@ -50,3 +50,19 @@ variable "rds_vpc_security_group_ids" {
 variable "rds_apply_immediately" {
   type = bool
 }
+variable "rds_backup_retention_period" {
+  type        = number
+  default     = 7
+  description = "Dias de retenção dos backups automáticos (0 desativa; o PCN exige > 0)"
+}
+
+variable "rds_multi_az" {
+  type        = bool
+  default     = false
+  description = "Standby síncrono em outra AZ (dobra o custo da instância)"
+}
+
+variable "rds_deletion_protection" {
+  type    = bool
+  default = false
+}

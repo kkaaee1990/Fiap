@@ -18,13 +18,28 @@ variable "dynamodb_write_capacity" {
   type = number
 }
 
-
 variable "dynamodb_hash_key" {
   type = string
 }
 
 variable "dynamodb_range_key" {
-  type = string
+  type    = string
+  default = null
+}
+
+variable "dynamodb_global_secondary_indexes" {
+  type = list(object({
+    name            = string
+    hash_key        = string
+    range_key       = optional(string)
+    projection_type = optional(string, "ALL")
+  }))
+  default = []
+}
+
+variable "dynamodb_point_in_time_recovery" {
+  type    = bool
+  default = true
 }
 
 variable "dynamodb_attributes" {

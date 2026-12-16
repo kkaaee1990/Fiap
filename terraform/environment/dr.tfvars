@@ -63,10 +63,11 @@ rds_database_instances = [
     username = "postgres"
     password = ""
   },
+  # Banco do Grafana (estado de dashboards/alertas). O volunteer-service usa DynamoDB, não Postgres.
   {
-    name     = "rds-solidary-volunteer"
-    db_name  = "volunteers_db"
-    username = "postgres"
+    name     = "rds-solidary-grafana"
+    db_name  = "grafana_db"
+    username = "grafana"
     password = ""
   },
 ]
@@ -78,6 +79,11 @@ rds_parameter_group_name = "default.postgres17"
 rds_skip_final_snapshot  = true
 rds_subnet_name          = "rds-solidary-dr-subnets"
 rds_apply_immediately    = true
+
+# Backups automáticos (point-in-time recovery). Multi-AZ desligado para caber no orçamento.
+rds_backup_retention_period = 7
+rds_multi_az                = false
+rds_deletion_protection     = false
 
 ### EKS
 eks_cluster_name    = "eks-solidary-dr"
@@ -95,21 +101,36 @@ eks_role_arn      = "arn:aws:iam::451740359962:role/LabRole"
 eks_principal_arn = "arn:aws:iam::451740359962:role/voclabs"
 eks_capacity_type = "SPOT"
 
-### DYNAMODB
-dynamodb_table_name     = "solidarytech-analytics-dr"
-dynamodb_billing_mode   = "PROVISIONED"
-dynamodb_read_capacity  = 1
-dynamodb_write_capacity = 1
-dynamodb_hash_key       = "event_id"
+### DYNAMODB (volunteer-service)
+# On-demand: paga por requisição e absorve picos imprevisíveis sem throttling
+dynamodb_table_name     = "SolidaryTechVolunteers-dr"
+dynamodb_billing_mode   = "PAY_PER_REQUEST"
+dynamodb_read_capacity  = 0
+dynamodb_write_capacity = 0
+dynamodb_hash_key       = "volunteer_id"
 dynamodb_range_key      = null
 dynamodb_attributes = [
   {
-    name = "event_id"
+    name = "volunteer_id"
     type = "S"
+  },
+  {
+    name = "ngo_id"
+    type = "N"
   }
 ]
+# Consulta de voluntários por ONG (GET /volunteers/<ngo_id>) sem Scan na tabela inteira
+dynamodb_global_secondary_indexes = [
+  {
+    name     = "ngo_id-index"
+    hash_key = "ngo_id"
+  }
+]
+dynamodb_point_in_time_recovery = true
 
 ### REDIS
+# FinOps: nenhum serviço usa Redis hoje; false remove o nó cache.t4g.micro
+create_redis               = true
 redis_cluster_id           = "redis-solidary-dr"
 redis_engine               = "redis"
 redis_node_type            = "cache.t4g.micro"
@@ -124,3 +145,16 @@ ecr_repositories = [
   "donation-service-dr",
   "volunteer-service-dr",
 ]
+
+### GITHUB RUNNER (self-hosted na sub-rede privada)
+# O PAT vem do secret GH_RUNNER_PAT (TF_VAR_github_runner_pat), nunca deste arquivo.
+# Ative ao subir o DR (desative o runner de us-east-1 antes, pois os labels são os mesmos)
+github_runner_enabled          = false
+github_repository              = "kkaaee1990/Fiap"
+github_runner_name             = "runner-solidary-dr"
+github_runner_labels           = ["eks", "private"]
+github_runner_version          = "2.339.0"
+github_runner_kubectl_version  = "1.36.0"
+github_runner_instance_type    = "t3.small"
+github_runner_root_volume_size = 30
+github_runner_instance_profile = "LabInstanceProfile"

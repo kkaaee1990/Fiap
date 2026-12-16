@@ -1,0 +1,63 @@
+#!/bin/bash
+# Bootstrap do runner self-hosted do GitHub Actions (gerado pelo Terraform).
+# Log: /var/log/github-runner-setup.log
+set -euo pipefail
+exec > >(tee -a /var/log/github-runner-setup.log) 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+REGION="${region}"
+REPO="${github_repository}"
+RUNNER_DIR=/opt/actions-runner
+
+echo "==> Pacotes base"
+apt-get update -y
+apt-get install -y --no-install-recommends curl jq unzip git ca-certificates
+
+echo "==> AWS CLI v2"
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+unzip -q /tmp/awscliv2.zip -d /tmp
+/tmp/aws/install --update
+rm -rf /tmp/aws /tmp/awscliv2.zip
+
+echo "==> kubectl v${kubectl_version}"
+curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v${kubectl_version}/bin/linux/amd64/kubectl"
+chmod 0755 /usr/local/bin/kubectl
+
+echo "==> GitHub Actions runner v${runner_version}"
+id runner >/dev/null 2>&1 || useradd --create-home --shell /bin/bash runner
+mkdir -p "$RUNNER_DIR"
+cd "$RUNNER_DIR"
+curl -fsSL -o runner.tar.gz \
+  "https://github.com/actions/runner/releases/download/v${runner_version}/actions-runner-linux-x64-${runner_version}.tar.gz"
+tar -xzf runner.tar.gz
+rm -f runner.tar.gz
+./bin/installdependencies.sh
+chown -R runner:runner "$RUNNER_DIR"
+
+echo "==> Token de registro (PAT do SSM -> API do GitHub)"
+PAT=$(aws ssm get-parameter --region "$REGION" --name "${ssm_parameter}" \
+  --with-decryption --query Parameter.Value --output text)
+REG_TOKEN=$(curl -fsSL -X POST \
+  -H "Authorization: Bearer $PAT" \
+  -H "Accept: application/vnd.github+json" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  "https://api.github.com/repos/$REPO/actions/runners/registration-token" | jq -r .token)
+unset PAT
+if [ -z "$REG_TOKEN" ] || [ "$REG_TOKEN" = "null" ]; then
+  echo "ERRO: não foi possível obter o token de registro. Confira o PAT (Administration: Read and write)."
+  exit 1
+fi
+
+echo "==> Registrando o runner"
+sudo -u runner ./config.sh --unattended \
+  --url "https://github.com/$REPO" \
+  --token "$REG_TOKEN" \
+  --name "${runner_name}" \
+  --labels "${runner_labels}" \
+  --work _work \
+  --replace
+unset REG_TOKEN
+
+./svc.sh install runner
+./svc.sh start
+echo "==> Runner ${runner_name} online"

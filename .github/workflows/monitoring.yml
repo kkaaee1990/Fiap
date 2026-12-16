@@ -130,7 +130,8 @@ jobs:
         env:
           GRAFANA_DB_HOST: ${{ secrets.GRAFANA_DB_HOST }}
           GRAFANA_DB_USER: ${{ secrets.GRAFANA_DB_USER }}
-          GRAFANA_DB_PASSWORD: ${{ secrets.GRAFANA_DB_PASSWORD }}
+          # Mesma senha usada pelo Terraform no RDS do Grafana
+          GRAFANA_DB_PASSWORD: ${{ secrets.GRAFANA_DB_PASSWORD || secrets.RDS_PASSWORD_GRAFANA_DB }}
         run: |
           kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
           kubectl apply -f secrets.yaml
@@ -139,7 +140,13 @@ jobs:
           fi
           kubectl apply -f dashboards.yaml
           HELM_EXTRA_ARGS=""
-          if [ -n "$GRAFANA_DB_HOST" ]; then
+          if [ -z "$GRAFANA_DB_HOST" ]; then
+            # Descobre o endpoint do RDS do Grafana provisionado pelo Terraform
+            GRAFANA_DB_HOST=$(aws rds describe-db-instances --db-instance-identifier rds-solidary-grafana \
+              --query 'DBInstances[0].Endpoint.Address' --output text 2>/dev/null || true)
+            echo "Endpoint do RDS do Grafana: ${GRAFANA_DB_HOST:-não encontrado}"
+          fi
+          if [ -n "$GRAFANA_DB_HOST" ] && [ "$GRAFANA_DB_HOST" != "None" ]; then
             HELM_EXTRA_ARGS="--set grafana\.ini.database.host=$GRAFANA_DB_HOST"
           fi
           helm upgrade --install grafana --version 14.4.0 grafana-community/grafana --namespace ${{ env.NAMESPACE }} --create-namespace --values values.yaml $HELM_EXTRA_ARGS

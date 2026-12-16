@@ -145,22 +145,22 @@ variable "rds_database_instances" {
   description = "List of RDS instance definitions. The password field can be left empty and will be filled from the per-database password variables."
 }
 
-variable "rds_password_auth_db" {
+variable "rds_password_ngo_db" {
   type        = string
   sensitive   = true
-  description = "Master password for the NGO database (set via TF_VAR_rds_password_auth_db)."
+  description = "Master password for the NGO database (set via TF_VAR_rds_password_ngo_db)."
 }
 
-variable "rds_password_flags_db" {
+variable "rds_password_donation_db" {
   type        = string
   sensitive   = true
-  description = "Master password for the donations database (set via TF_VAR_rds_password_flags_db)."
+  description = "Master password for the donations database (set via TF_VAR_rds_password_donation_db)."
 }
 
-variable "rds_password_targeting_db" {
+variable "rds_password_grafana_db" {
   type        = string
   sensitive   = true
-  description = "Master password for the volunteer database (set via TF_VAR_rds_password_targeting_db)."
+  description = "Master password for the Grafana database (set via TF_VAR_rds_password_grafana_db)."
 }
 
 variable "rds_allocated_storage" {
@@ -193,6 +193,21 @@ variable "rds_subnet_name" {
 
 variable "rds_apply_immediately" {
   type = bool
+}
+
+variable "rds_backup_retention_period" {
+  type    = number
+  default = 7
+}
+
+variable "rds_multi_az" {
+  type    = bool
+  default = false
+}
+
+variable "rds_deletion_protection" {
+  type    = bool
+  default = false
 }
 
 ### EKS
@@ -244,12 +259,28 @@ variable "dynamodb_write_capacity" {
 }
 
 
+variable "dynamodb_global_secondary_indexes" {
+  type = list(object({
+    name            = string
+    hash_key        = string
+    range_key       = optional(string)
+    projection_type = optional(string, "ALL")
+  }))
+  default = []
+}
+
+variable "dynamodb_point_in_time_recovery" {
+  type    = bool
+  default = true
+}
+
 variable "dynamodb_hash_key" {
   type = string
 }
 
 variable "dynamodb_range_key" {
-  type = string
+  type    = string
+  default = null
 }
 
 variable "dynamodb_attributes" {
@@ -260,6 +291,12 @@ variable "dynamodb_attributes" {
 }
 
 ### REDIS
+variable "create_redis" {
+  type        = bool
+  default     = true
+  description = "Provisiona o ElastiCache Redis (nenhum serviço usa hoje; false economiza o custo do nó)"
+}
+
 variable "redis_cluster_id" {
   type = string
 }
@@ -291,4 +328,59 @@ variable "redis_subnet_group_name" {
 ### ECR
 variable "ecr_repositories" {
   type = list(string)
+}
+
+### GITHUB RUNNER (self-hosted)
+variable "github_runner_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "github_repository" {
+  type        = string
+  description = "Repositório que receberá o runner (owner/repo)"
+}
+
+variable "github_runner_pat" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "PAT fine-grained (Administration: Read and write) — via TF_VAR_github_runner_pat / secret GH_RUNNER_PAT"
+
+  validation {
+    condition     = !var.github_runner_enabled || length(var.github_runner_pat) > 0
+    error_message = "github_runner_enabled = true exige github_runner_pat (secret GH_RUNNER_PAT)."
+  }
+}
+
+variable "github_runner_name" {
+  type = string
+}
+
+variable "github_runner_labels" {
+  type    = list(string)
+  default = ["eks", "private"]
+}
+
+variable "github_runner_version" {
+  type = string
+}
+
+variable "github_runner_kubectl_version" {
+  type = string
+}
+
+variable "github_runner_instance_type" {
+  type    = string
+  default = "t3.small"
+}
+
+variable "github_runner_root_volume_size" {
+  type    = number
+  default = 30
+}
+
+variable "github_runner_instance_profile" {
+  type    = string
+  default = "LabInstanceProfile"
 }

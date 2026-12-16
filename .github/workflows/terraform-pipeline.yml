@@ -45,9 +45,10 @@ jobs:
       run:
         working-directory: terraform
     env:
-      TF_VAR_rds_password_auth_db: ${{ secrets.RDS_PASSWORD_AUTH_DB }}
-      TF_VAR_rds_password_flags_db: ${{ secrets.RDS_PASSWORD_FLAGS_DB }}
-      TF_VAR_rds_password_targeting_db: ${{ secrets.RDS_PASSWORD_TARGETING_DB }}
+      TF_VAR_rds_password_ngo_db: ${{ secrets.RDS_PASSWORD_NGO_DB }}
+      TF_VAR_rds_password_donation_db: ${{ secrets.RDS_PASSWORD_DONATION_DB }}
+      TF_VAR_rds_password_grafana_db: ${{ secrets.RDS_PASSWORD_GRAFANA_DB }}
+      TF_VAR_github_runner_pat: ${{ secrets.GH_RUNNER_PAT }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -56,6 +57,22 @@ jobs:
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.15.0
+
+      - name: Terraform fmt (aviso)
+        # Não bloqueia: parte do código herdado ainda não está formatado
+        continue-on-error: true
+        run: terraform fmt -check -recursive -diff
+
+      - name: Trivy config (IaC misconfig)
+        # Relatório de boas práticas de segurança do Terraform; não bloqueia o plan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: config
+          scan-ref: terraform
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: "0"
 
       - name: Terraform validate
         shell: bash
@@ -70,15 +87,16 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: ${{ vars.TF_STATE_REGION }}
+          # Mesmos secrets dos demais workflows (AWS_*_PRD); os nomes antigos continuam aceitos
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PRD || secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PRD || secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN_PRD || secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.TF_STATE_REGION || 'us-east-1' }}
 
       - name: Terraform init
         env:
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          TF_STATE_REGION: ${{ vars.TF_STATE_REGION }}
+          TF_STATE_REGION: ${{ vars.TF_STATE_REGION || 'us-east-1' }}
           TF_STATE_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
         run: >-
           terraform init -reconfigure
@@ -131,9 +149,10 @@ jobs:
       run:
         working-directory: terraform
     env:
-      TF_VAR_rds_password_auth_db: ${{ secrets.RDS_PASSWORD_AUTH_DB }}
-      TF_VAR_rds_password_flags_db: ${{ secrets.RDS_PASSWORD_FLAGS_DB }}
-      TF_VAR_rds_password_targeting_db: ${{ secrets.RDS_PASSWORD_TARGETING_DB }}
+      TF_VAR_rds_password_ngo_db: ${{ secrets.RDS_PASSWORD_NGO_DB }}
+      TF_VAR_rds_password_donation_db: ${{ secrets.RDS_PASSWORD_DONATION_DB }}
+      TF_VAR_rds_password_grafana_db: ${{ secrets.RDS_PASSWORD_GRAFANA_DB }}
+      TF_VAR_github_runner_pat: ${{ secrets.GH_RUNNER_PAT }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -146,15 +165,16 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: ${{ vars.TF_STATE_REGION }}
+          # Mesmos secrets dos demais workflows (AWS_*_PRD); os nomes antigos continuam aceitos
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PRD || secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PRD || secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN_PRD || secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.TF_STATE_REGION || 'us-east-1' }}
 
       - name: Terraform init
         env:
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          TF_STATE_REGION: ${{ vars.TF_STATE_REGION }}
+          TF_STATE_REGION: ${{ vars.TF_STATE_REGION || 'us-east-1' }}
         run: >-
           terraform init -reconfigure
           -backend-config="bucket=$TF_STATE_BUCKET"
@@ -181,9 +201,10 @@ jobs:
       run:
         working-directory: terraform
     env:
-      TF_VAR_rds_password_auth_db: ${{ secrets.RDS_PASSWORD_AUTH_DB }}
-      TF_VAR_rds_password_flags_db: ${{ secrets.RDS_PASSWORD_FLAGS_DB }}
-      TF_VAR_rds_password_targeting_db: ${{ secrets.RDS_PASSWORD_TARGETING_DB }}
+      TF_VAR_rds_password_ngo_db: ${{ secrets.RDS_PASSWORD_NGO_DB }}
+      TF_VAR_rds_password_donation_db: ${{ secrets.RDS_PASSWORD_DONATION_DB }}
+      TF_VAR_rds_password_grafana_db: ${{ secrets.RDS_PASSWORD_GRAFANA_DB }}
+      TF_VAR_github_runner_pat: ${{ secrets.GH_RUNNER_PAT }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -196,15 +217,16 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: ${{ vars.TF_STATE_REGION }}
+          # Mesmos secrets dos demais workflows (AWS_*_PRD); os nomes antigos continuam aceitos
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PRD || secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PRD || secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN_PRD || secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.TF_STATE_REGION || 'us-east-1' }}
 
       - name: Terraform init
         env:
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          TF_STATE_REGION: ${{ vars.TF_STATE_REGION }}
+          TF_STATE_REGION: ${{ vars.TF_STATE_REGION || 'us-east-1' }}
         run: >-
           terraform init -reconfigure
           -backend-config="bucket=$TF_STATE_BUCKET"

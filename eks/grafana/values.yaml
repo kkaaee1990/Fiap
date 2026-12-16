@@ -42,7 +42,8 @@ grafana.ini:
     serve_from_sub_path: false
   database:
     type: postgres
-    host: rds-dev-04.ctgx7f3bj3ny.us-east-1.rds.amazonaws.com 
+    # Preenchido pelo workflow monitoring.yml (endpoint do RDS rds-solidary-grafana criado pelo Terraform)
+    host: ""
     name: grafana_db
     user: "$__env{GF_DATABASE_USER}"
     password: "$__env{GF_DATABASE_PASSWORD}"
