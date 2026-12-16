@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: application
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: solidarytech
+      app.kubernetes.io/managed-by: argocd
+    includeSelectors: false
+
+resources:
+  - configmap.yaml
+  - deployment.yaml
+  - service.yaml
+  - hpa.yaml
+
+# A tag é atualizada automaticamente pelo CI (template-image.yml → job "GitOps")
+# a cada imagem publicada no ECR a partir da main. Não edite manualmente.
+images:
+  - name: volunteer-service
+    newName: 451740359962.dkr.ecr.us-east-1.amazonaws.com/volunteer-service
+    newTag: v1.0.0

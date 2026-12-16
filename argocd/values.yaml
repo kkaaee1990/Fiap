@@ -1,0 +1,66 @@
+# Argo CD — chart argo/argo-cd (versão fixada no workflow .github/workflows/argocd.yml)
+# Instalação enxuta para o orçamento da ONG: 1 réplica por componente, sem SSO (Dex).
+
+global:
+  domain: argocd.solidarytech.local
+
+configs:
+  cm:
+    # Verifica o Git a cada 60s (padrão é 180s) para a demo mostrar o deploy mais rápido
+    timeout.reconciliation: 60s
+  params:
+    # Acesso via "kubectl port-forward" (o endpoint do EKS é privado), que já trafega pelo túnel autenticado do kubectl
+    server.insecure: true
+
+dex:
+  enabled: false
+
+notifications:
+  # Mantido ativo: será usado no fluxo de incidentes (ITSM) da Fase 5
+  enabled: true
+
+applicationSet:
+  replicas: 1
+
+controller:
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: 500m, memory: 512Mi }
+  metrics:
+    enabled: true
+    service:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8082"
+
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits:   { cpu: 250m, memory: 256Mi }
+  metrics:
+    enabled: true
+    service:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8083"
+
+repoServer:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits:   { cpu: 500m, memory: 512Mi }
+  metrics:
+    enabled: true
+    service:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8084"
+
+redis:
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits:   { cpu: 200m, memory: 128Mi }

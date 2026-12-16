@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: solidarytech
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Microsserviços da SolidaryTech (ngo, donation, volunteer)
+  sourceRepos:
+    - https://github.com/kkaaee1990/Fiap.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: application
+  # Nenhum recurso de escopo de cluster: as apps só mexem no próprio namespace
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: apps, kind: Deployment }
+    - { group: autoscaling, kind: HorizontalPodAutoscaler }
+    - { group: policy, kind: PodDisruptionBudget }

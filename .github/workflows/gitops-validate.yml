@@ -1,0 +1,64 @@
+name: "✅ GitOps · Validação dos manifestos"
+
+on:
+  push:
+    branches: [develop, staging, main]
+    paths:
+      - "k8s/**"
+      - "argocd/**"
+      - ".github/workflows/gitops-validate.yml"
+  pull_request:
+    branches: [develop, staging, main]
+    paths:
+      - "k8s/**"
+      - "argocd/**"
+      - ".github/workflows/gitops-validate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KUBECONFORM_VERSION: v0.8.0
+  KUBERNETES_VERSION: 1.33.0
+
+jobs:
+  validate:
+    name: "✅ kustomize build + kubeconform + trivy config"
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔧 Instalar kubeconform
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin kubeconform
+          kubeconform -v
+
+      - name: ✅ Validar manifestos dos serviços (kustomize)
+        run: |
+          for dir in k8s/*/; do
+            echo "::group::$dir"
+            kubectl kustomize "$dir" | kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" -
+            echo "::endgroup::"
+          done
+
+      - name: ✅ Validar manifestos do Argo CD (CRDs)
+        run: |
+          kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            argocd/root-app.yaml argocd/apps/
+
+      - name: 🛡️ Misconfig dos manifestos (trivy config)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: config
+          scan-ref: k8s
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: "1"

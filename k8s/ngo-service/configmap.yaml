@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ngo-service-config
+  labels:
+    app.kubernetes.io/name: ngo-service
+data:
+  PORT: "8081"
+  WEB_CONCURRENCY: "2"

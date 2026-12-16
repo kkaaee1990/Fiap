@@ -1,0 +1,108 @@
+name: "🐙 Install Argo CD (GitOps)"
+
+# Instala/atualiza o Argo CD e registra o "App of Apps".
+# Mudanças em k8s/** e argocd/apps/** NÃO passam por aqui: o próprio Argo CD as aplica a partir do Git.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "argocd/values.yaml"
+      - "argocd/root-app.yaml"
+      - ".github/workflows/argocd.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options: [DEV, STG, PRD]
+        default: PRD
+
+permissions:
+  contents: read
+
+concurrency:
+  group: argocd-install
+  cancel-in-progress: false
+
+env:
+  ARGOCD_CHART_VERSION: "10.20.12"
+
+jobs:
+  install-argocd:
+    name: "📦 Install Argo CD"
+    runs-on: [self-hosted, eks, private]
+    env:
+      AWS_REGION: "us-east-1"
+      NAMESPACE: "argocd"
+      ENVIRONMENT: ${{ inputs.environment || 'PRD' }}
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', inputs.environment || 'PRD')] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', inputs.environment || 'PRD')] }}
+          aws-session-token: ${{ secrets[format('AWS_SESSION_TOKEN_{0}', inputs.environment || 'PRD')] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔧 Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.4
+
+      - name: 🔧 Configure kubectl for EKS
+        run: |
+          aws eks update-kubeconfig --region "$AWS_REGION" --name "${{ secrets[format('EKS_CLUSTER_NAME_{0}', inputs.environment || 'PRD')] }}"
+          kubectl get nodes
+
+      - name: 📦 Install Argo CD
+        run: |
+          helm repo add argo https://argoproj.github.io/argo-helm
+          helm repo update argo
+          helm upgrade --install argocd argo/argo-cd \
+            --version "$ARGOCD_CHART_VERSION" \
+            --namespace "$NAMESPACE" --create-namespace \
+            --values argocd/values.yaml \
+            --wait --timeout 10m
+
+      # Segredos não vão para o Git: são criados aqui a partir dos GitHub Secrets.
+      # O namespace é criado com o mesmo manifesto que o Argo CD passa a gerenciar depois.
+      - name: 🔐 Create application secrets
+        env:
+          NGO_DATABASE_URL: ${{ secrets.NGO_DATABASE_URL }}
+          DONATION_DATABASE_URL: ${{ secrets.DONATION_DATABASE_URL }}
+        run: |
+          kubectl apply -f argocd/apps/namespace.yaml
+          create_secret() {
+            local name=$1 value=$2
+            if [ -z "$value" ]; then
+              echo "::warning title=Secret ausente::$name não foi criado: cadastre o GitHub Secret correspondente."
+              return
+            fi
+            kubectl create secret generic "$name" -n application \
+              --from-literal=DATABASE_URL="$value" \
+              --dry-run=client -o yaml | kubectl apply -f -
+          }
+          create_secret ngo-service-secrets      "$NGO_DATABASE_URL"
+          create_secret donation-service-secrets "$DONATION_DATABASE_URL"
+
+      - name: 🌱 Register App of Apps
+        run: |
+          kubectl apply -f argocd/root-app.yaml
+          kubectl -n "$NAMESPACE" get applications
+
+      - name: 📝 Summary
+        run: |
+          {
+            echo "### Argo CD instalado (chart $ARGOCD_CHART_VERSION)"
+            echo
+            echo 'Acesso local:'
+            echo '```bash'
+            echo 'kubectl -n argocd port-forward svc/argocd-server 8080:80'
+            echo 'kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

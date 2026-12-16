@@ -197,3 +197,56 @@ jobs:
             git tag "$TAG" "$GITHUB_SHA"
             git push origin "refs/tags/$TAG"
           fi
+
+  # ---------------------------------------------------------------------------
+  # GitOps: grava a nova tag no manifesto; o Argo CD detecta o commit e faz o deploy
+  # Só para releases de PRD (push na main). Não há kubectl apply no pipeline.
+  # ---------------------------------------------------------------------------
+  gitops:
+    name: "🐙 GitOps · atualizar manifesto"
+    needs: [version, image]
+    if: inputs.push-image && needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # commit do novo tag em k8s/<serviço>/kustomization.yaml
+    concurrency:
+      group: gitops-${{ inputs.service-name }}
+      cancel-in-progress: false
+    env:
+      SERVICE: ${{ inputs.service-name }}
+      IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
+    steps:
+      - name: 📥 Checkout (main)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: 🐙 Atualizar a tag e fazer commit
+        run: |
+          file="k8s/${SERVICE}/kustomization.yaml"
+          [ -f "$file" ] || { echo "::error::$file não existe"; exit 1; }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Os 3 serviços podem publicar ao mesmo tempo: em caso de corrida, rebase e tenta de novo
+          for attempt in 1 2 3 4 5; do
+            git pull --rebase --quiet origin main
+            yq -i '(.images[] | select(.name == strenv(SERVICE))).newTag = strenv(IMAGE_TAG)' "$file"
+            if git diff --quiet -- "$file"; then
+              echo "Manifesto já está em $IMAGE_TAG; nada a fazer."
+              exit 0
+            fi
+            git add "$file"
+            git commit -q -m "chore(gitops): ${SERVICE} → ${IMAGE_TAG} [skip ci]"
+            if git push -q origin HEAD:main; then
+              echo "### 🐙 GitOps: \`${SERVICE}\` → \`${IMAGE_TAG}\`" >> "$GITHUB_STEP_SUMMARY"
+              echo "O Argo CD aplica a mudança na próxima reconciliação (até 60s)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Push rejeitado (tentativa $attempt); tentando de novo..."
+            git reset -q --hard origin/main
+            sleep $((attempt * 3))
+          done
+          echo "::error::Não foi possível publicar a atualização do GitOps após 5 tentativas"
+          exit 1

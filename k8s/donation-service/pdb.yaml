@@ -1,0 +1,12 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: donation-service
+  labels:
+    app.kubernetes.io/name: donation-service
+spec:
+  # Garante ao menos 1 pod de doações durante drenagem de nós (ex.: interrupção SPOT, upgrade)
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: donation-service
