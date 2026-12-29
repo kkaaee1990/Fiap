@@ -1,0 +1,35 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ingress-nginx
+  namespace: application
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    
+spec:
+  ingressClassName: nginx
+  rules:
+  - http:
+      paths:
+        - path: /ngo(/|$)(.*)
+          pathType: ImplementationSpecific
+          backend:
+            service:
+              name: ngo-service-svc
+              port:
+                number: 8081
+        - path: /donation(/|$)(.*)
+          pathType: ImplementationSpecific
+          backend:
+            service:
+              name: donation-service-svc
+              port:
+                number: 8082
+        - path: /volunteer(/|$)(.*)
+          pathType: ImplementationSpecific
+          backend:
+            service:
+              name: targeting-service-svc
+              port:
+                number: 8083

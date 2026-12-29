@@ -1,0 +1,207 @@
+name: "🔧 Install Argo/Ingress/Keda"
+
+on:
+  push:
+    branches: [ develop, staging, main ]
+    paths:
+      - 'eks/services/**'
+      - '.github/workflows/cluster-services.yml'
+  pull_request:
+    branches: [ develop, staging, main ]
+    paths:
+      - 'eks/services/**'
+      - '.github/workflows/cluster-services.yml'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options: [ DEV, STG, PRD ]
+        default: DEV
+      service:
+        description: "Which service to deploy"
+        required: true
+        type: choice
+        options:
+          - all
+          - argo-cd
+          - ingress
+          - keda
+
+jobs:
+  changes:
+    name: "🔍 Detect changes"
+    runs-on: ubuntu-latest
+    outputs:
+      argo-cd:  ${{ steps.filter.outputs.argo-cd }}
+      ingress: ${{ steps.filter.outputs.ingress }}
+      keda: ${{ steps.filter.outputs.keda }}
+      environment: ${{ steps.resolve.outputs.ENV }}
+    steps:
+      - name: 📥 Checkout (full history)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 🔍 Resolve environment
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "ENV=${{ inputs.environment }}" >> "$GITHUB_OUTPUT"
+          else
+            case "${{ github.ref_name }}" in
+              develop) echo "ENV=DEV"  >> "$GITHUB_OUTPUT" ;;
+              staging)  echo "ENV=STG"  >> "$GITHUB_OUTPUT" ;;
+              main)     echo "ENV=PRD" >> "$GITHUB_OUTPUT" ;;
+            esac
+          fi
+
+      - name: 🔍 Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            argo-cd:
+              - 'eks/services/argo-cd/**'
+            ingress:
+              - 'eks/services/ingress/**'
+            keda:
+              - 'eks/services/keda/**'
+
+  install-argocd:
+    name: "📦 Install Argo CD"
+    needs: [changes]
+    runs-on: [self-hosted, eks, private]
+    env:
+      AWS_REGION: "us-east-1"
+      NAMESPACE: "argocd"
+    if: |
+      needs.changes.outputs.argo-cd == 'true'
+      || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'argo-cd'))
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
+          aws-session-token: ${{ secrets[format('AWS_SESSION_TOKEN_{0}', needs.changes.outputs.environment)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔧 Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.4
+
+      - name: 🔧 Configure kubectl for EKS
+        run: |
+          aws eks update-kubeconfig --region ${{ env.AWS_REGION }} --name ${{ secrets[format('EKS_CLUSTER_NAME_{0}', needs.changes.outputs.environment)] }}
+
+      - name: 🔍 Verify Connection & Deploy
+        run: |
+          kubectl get nodes
+
+      - name: 🔍 Add Argo CD Helm repo
+        run: |
+          helm repo add argo https://argoproj.github.io/argo-helm
+          helm repo update
+
+      - name: 📦 Install Argo CD
+        working-directory: eks/services/argo-cd
+        run: |
+          helm upgrade --install argocd --version 10.8.3 argo/argo-cd --namespace ${{ env.NAMESPACE }} --create-namespace --values values.yaml
+
+  install-ingress-nginx:
+    name: "📦 Install Ingress Nginx"
+    needs: [changes]
+    runs-on: [self-hosted, eks, private]
+    env:
+      AWS_REGION: "us-east-1"
+      NAMESPACE: "ingress"
+    if: |
+      needs.changes.outputs.ingress == 'true'
+      || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'ingress'))
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
+          aws-session-token: ${{ secrets[format('AWS_SESSION_TOKEN_{0}', needs.changes.outputs.environment)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔧 Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.4
+
+      - name: 🔧 Configure kubectl for EKS
+        run: |
+          aws eks update-kubeconfig --region ${{ env.AWS_REGION }} --name ${{ secrets[format('EKS_CLUSTER_NAME_{0}', needs.changes.outputs.environment)] }}
+
+      - name: 🔍 Verify Connection & Deploy
+        run: |
+          kubectl get nodes
+
+      - name: 🔍 Add Ingress Nginx Helm Repo
+        run: |
+          helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+          helm repo update
+
+      - name: 📦 Install Ingress Nginx
+        working-directory: eks/services/ingress
+        run: |
+          helm upgrade --install ingress-nginx --version 4.15.1 ingress-nginx/ingress-nginx --namespace ${{ env.NAMESPACE }} --create-namespace -f values.yaml
+          kubectl apply -f microservice-ingress.yaml
+          kubectl apply -f argocd-ingress.yaml
+          kubectl apply -f grafana-ingress.yaml
+
+  install-keda:
+    name: "📦 Install Keda"
+    needs: [changes]
+    runs-on: [self-hosted, eks, private]
+    env:
+      AWS_REGION: "us-east-1"
+      NAMESPACE: "keda"
+    if: |
+      needs.changes.outputs.grafana == 'keda'
+      || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'keda'))
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
+          aws-session-token: ${{ secrets[format('AWS_SESSION_TOKEN_{0}', needs.changes.outputs.environment)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔧 Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.4
+
+      - name: 🔧 Configure kubectl for EKS
+        run: |
+          aws eks update-kubeconfig --region ${{ env.AWS_REGION }} --name ${{ secrets[format('EKS_CLUSTER_NAME_{0}', needs.changes.outputs.environment)] }}
+
+      - name: 🔍 Verify Connection & Deploy
+        run: |
+          kubectl get nodes
+
+      - name: 🔍 Add Keda Helm Repo
+        run: |
+          helm repo add kedacore https://kedacore.github.io/charts
+          helm repo update
+
+      - name: 📦 Install Keda
+        run: |
+          helm upgrade --install keda --version 2.20.1 kedacore/keda --namespace ${{ env.NAMESPACE }} --create-namespace

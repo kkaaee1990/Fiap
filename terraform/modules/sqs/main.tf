@@ -5,7 +5,6 @@ resource "aws_sqs_queue" "queue" {
   message_retention_seconds  = var.sqs_message_retention_seconds
   receive_wait_time_seconds  = var.sqs_receive_wait_time_seconds
   visibility_timeout_seconds = var.sqs_visibility_timeout_seconds
-  sqs_managed_sse_enabled    = true
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.terraform_queue_deadletter.arn
@@ -23,7 +22,6 @@ resource "aws_sqs_queue" "terraform_queue_deadletter" {
   message_retention_seconds  = var.sqs_message_retention_seconds
   receive_wait_time_seconds  = var.sqs_receive_wait_time_seconds
   visibility_timeout_seconds = var.sqs_visibility_timeout_seconds
-  sqs_managed_sse_enabled    = true
 
   tags = {
     Name        = "${var.sqs_name}-deadletter"

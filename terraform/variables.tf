@@ -80,12 +80,12 @@ variable "security_group_public_description" {
 
 variable "security_group_private_ingress_rules" {
   type = list(object({
-    description               = string
-    from_port                 = number
-    to_port                   = number
-    protocol                  = string
-    cidr_blocks               = optional(list(string), [])
-    security_groups           = optional(list(string), [])
+    description     = string
+    from_port       = number
+    to_port         = number
+    protocol        = string
+    cidr_blocks     = optional(list(string), [])
+    security_groups = optional(list(string), [])
     use_public_security_group = optional(bool, false)
   }))
   default     = []
@@ -103,6 +103,63 @@ variable "security_group_public_ingress_rules" {
   }))
   default     = []
   description = "Ingress rules for the public security group"
+}
+
+variable "public_subnet_name" {
+  type        = string
+  description = "Key of the public subnet used for the NAT Gateway and public route table"
+}
+
+variable "eks_subnet_names" {
+  type        = list(string)
+  description = "Keys of the EKS node subnets"
+}
+
+variable "rds_subnet_names" {
+  type        = list(string)
+  description = "Keys of the RDS subnet group subnets"
+}
+
+### EC2
+variable "ec2_instance_name" {
+  type = string
+}
+
+variable "ec2_ami_id" {
+  type        = string
+  description = "AMI ID for the instance. When omitted, the latest Amazon Linux 2023 x86_64 AMI is selected."
+}
+
+variable "ec2_instance_type" {
+  type = string
+}
+
+variable "ec2_associate_public_ip_address" {
+  type = bool
+}
+
+variable "ec2_key_name" {
+  type = string
+}
+
+variable "ec2_monitoring" {
+  type = bool
+}
+
+variable "ec2_root_volume_size" {
+  type = number
+}
+
+variable "ec2_root_volume_type" {
+  type = string
+}
+
+variable "ec2_encrypted" {
+  type = bool
+}
+
+variable "ec2_delete_on_termination" {
+  type = bool
 }
 
 ### SQS
@@ -148,19 +205,19 @@ variable "rds_database_instances" {
 variable "rds_password_ngo_db" {
   type        = string
   sensitive   = true
-  description = "Master password for the NGO database (set via TF_VAR_rds_password_ngo_db)."
+  description = "Master password for the NGO database (set via TF_VAR_rds_password_auth_db)."
 }
 
 variable "rds_password_donation_db" {
   type        = string
   sensitive   = true
-  description = "Master password for the donations database (set via TF_VAR_rds_password_donation_db)."
+  description = "Master password for the donations database (set via TF_VAR_rds_password_flags_db)."
 }
 
 variable "rds_password_grafana_db" {
   type        = string
   sensitive   = true
-  description = "Master password for the Grafana database (set via TF_VAR_rds_password_grafana_db)."
+  description = "Master password for the volunteer database (set via TF_VAR_rds_password_targeting_db)."
 }
 
 variable "rds_allocated_storage" {
@@ -193,21 +250,6 @@ variable "rds_subnet_name" {
 
 variable "rds_apply_immediately" {
   type = bool
-}
-
-variable "rds_backup_retention_period" {
-  type    = number
-  default = 7
-}
-
-variable "rds_multi_az" {
-  type    = bool
-  default = false
-}
-
-variable "rds_deletion_protection" {
-  type    = bool
-  default = false
 }
 
 ### EKS
@@ -259,28 +301,12 @@ variable "dynamodb_write_capacity" {
 }
 
 
-variable "dynamodb_global_secondary_indexes" {
-  type = list(object({
-    name            = string
-    hash_key        = string
-    range_key       = optional(string)
-    projection_type = optional(string, "ALL")
-  }))
-  default = []
-}
-
-variable "dynamodb_point_in_time_recovery" {
-  type    = bool
-  default = true
-}
-
 variable "dynamodb_hash_key" {
   type = string
 }
 
 variable "dynamodb_range_key" {
-  type    = string
-  default = null
+  type = string
 }
 
 variable "dynamodb_attributes" {
@@ -290,92 +316,36 @@ variable "dynamodb_attributes" {
   }))
 }
 
-### REDIS
-variable "create_redis" {
-  type        = bool
-  default     = true
-  description = "Provisiona o ElastiCache Redis (nenhum serviço usa hoje; false economiza o custo do nó)"
-}
-
-variable "redis_cluster_id" {
-  type = string
-}
-
-variable "redis_engine" {
-  type = string
-}
-
-variable "redis_node_type" {
-  type = string
-}
-
-variable "redis_num_cache_nodes" {
-  type = number
-}
-
-variable "redis_parameter_group_name" {
-  type = string
-}
-
-variable "redis_port" {
-  type = number
-}
-
-variable "redis_subnet_group_name" {
-  type = string
-}
-
 ### ECR
 variable "ecr_repositories" {
   type = list(string)
 }
 
-### GITHUB RUNNER (self-hosted)
-variable "github_runner_enabled" {
-  type    = bool
-  default = false
-}
-
-variable "github_repository" {
-  type        = string
-  description = "Repositório que receberá o runner (owner/repo)"
-}
-
-variable "github_runner_pat" {
-  type        = string
-  sensitive   = true
-  default     = ""
-  description = "PAT fine-grained (Administration: Read and write) — via TF_VAR_github_runner_pat / secret GH_RUNNER_PAT"
-}
-
-variable "github_runner_name" {
-  type = string
-}
-
-variable "github_runner_labels" {
-  type    = list(string)
-  default = ["eks", "private"]
-}
-
-variable "github_runner_version" {
-  type = string
-}
-
-variable "github_runner_kubectl_version" {
-  type = string
-}
-
-variable "github_runner_instance_type" {
-  type    = string
-  default = "t3.small"
-}
-
-variable "github_runner_root_volume_size" {
-  type    = number
-  default = 30
-}
-
-variable "github_runner_instance_profile" {
-  type    = string
-  default = "LabInstanceProfile"
-}
+### REDIS
+#variable "redis_cluster_id" {
+#  type = string
+#}
+#
+#variable "redis_engine" {
+#  type = string
+#}
+#
+#variable "redis_node_type" {
+#  type = string
+#}
+#
+#variable "redis_num_cache_nodes" {
+#  type = number
+#}
+#
+#variable "redis_parameter_group_name" {
+#  type = string
+#}
+#
+#variable "redis_port" {
+#  type = number
+#}
+#
+#variable "redis_subnet_group_name" {
+#  type = string
+#}

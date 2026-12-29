@@ -64,12 +64,12 @@ variable "security_group_public_description" {
 
 variable "security_group_private_ingress_rules" {
   type = list(object({
-    description               = string
-    from_port                 = number
-    to_port                   = number
-    protocol                  = string
-    cidr_blocks               = optional(list(string), [])
-    security_groups           = optional(list(string), [])
+    description     = string
+    from_port       = number
+    to_port         = number
+    protocol        = string
+    cidr_blocks     = optional(list(string), [])
+    security_groups = optional(list(string), [])
     use_public_security_group = optional(bool, false)
   }))
   default     = []
@@ -87,4 +87,19 @@ variable "security_group_public_ingress_rules" {
   }))
   default     = []
   description = "Ingress rules for the public security group"
+}
+
+variable "public_subnet_name" {
+  type        = string
+  description = "Key of the public subnet used for the NAT Gateway and public route table"
+}
+
+variable "eks_subnet_names" {
+  type        = list(string)
+  description = "Keys of the EKS node subnets"
+}
+
+variable "rds_subnet_names" {
+  type        = list(string)
+  description = "Keys of the RDS subnet group subnets"
 }

@@ -1,0 +1,140 @@
+alertmanager:
+  enabled: true
+  persistence:
+    enabled: true
+    accessModes:
+      - ReadWriteOnce
+    storageClass: "gp3"
+    storageClassName: "gp3"
+    size: 2Gi
+# Configurar as regras de alertas via helm
+#  alertmanager.yml:
+#    route:
+#      receiver: 'fiap-team'
+#      group_by: ['alertname', 'service', 'severity']
+#      group_wait: 30s
+#      group_interval: 1m
+#      repeat_interval: 4h
+#      routes:
+#        - match:
+#            severity: critical
+#          receiver: 'pagerduty-fiap'
+#        - match:
+#            severity: warning
+#          receiver: 'slack-fiap'
+#    receivers:
+#      - name: 'fiap-team'
+#      - name: 'pagerduty-fiap'
+#        pagerduty_configs:
+#          - service_key: '<PAGERDUTY_INTEGRATION_KEY>'
+#            send_resolved: true
+#      - name: 'slack-fiap'
+#        slack_configs:
+#          - api_url: '<SLACK_WEBHOOK_URL>'
+#            channel: '#alerts-fiap'
+#            title: '{{ .CommonLabels.alertname }}'
+#            text: '{{ .CommonAnnotations.description }}'
+#            send_resolved: true
+#      - name: 'self-heal-gh'
+#        webhook_configs:
+#          - url: 'https://api.github.com/repos/rmvinicius/solidarytech-phase5/dispatches/fiap-5xx-alert'
+#            http_config:
+#              authorization:
+#                type: Bearer
+#                credentials: '<GITHUB_PAT_WITH_REPO_SCOPE>'
+#            send_resolved: false
+
+kube-state-metrics:
+  enabled: true
+
+prometheus-node-exporter:
+  enabled: true
+
+prometheus-pushgateway:
+  enabled: false
+
+server:
+  extraArgs:
+    web.enable-otlp-receiver: ""
+    #web.route-prefix: /prometheus
+  global:
+    scrape_interval: 1m
+    scrape_timeout: 10s
+    evaluation_interval: 1m
+  replicaCount: 1
+  retention: 7d
+  persistentVolume:
+    enabled: true
+    accessModes:
+      - ReadWriteOnce
+    size: 8Gi
+    storageClass: "gp3"
+  service:
+    type: ClusterIP
+    servicePort: 80
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 500m
+      memory: 512Mi
+
+extraScrapeConfigs: |
+  - job_name: kubernetes-pods-annotations
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - application
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: true
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+      - source_labels: [__meta_kubernetes_namespace]
+        action: replace
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        action: replace
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        action: replace
+        target_label: service
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        action: replace
+        target_label: app
+
+# Configurar alert rules direto via helm
+#serverFiles:
+#  alerting_rules.yml:
+#    groups:
+#      - name: solidarytech-phase5.errors
+#        rules:
+#          - alert: High5xxErrorRate
+#            expr: >
+#              (
+#                sum(rate(http_requests_total{status=~"5.."}[5m])) +
+#                sum(rate(flask_http_request_total{status=~"5.."}[5m]))
+#              ) /
+#              clamp_min(
+#                sum(rate(http_requests_total[5m])) +
+#                sum(rate(flask_http_request_total[5m])),
+#                1
+#              ) > 0.05
+#            for: 2m
+#            labels:
+#              severity: critical
+#              service: auth-service
+#            annotations:
+#              summary: "High 5xx error rate on {{ $labels.service }}"
+#              description: "5xx error rate is {{ $value | printf \"%.2%%\" }} (> 5%) over the last 5 minutes, sustained for 2m."
+#              runbook_url: "https://github.com/rmvinicius/solidarytech-phase5/blob/main/.github/workflows/runbook-alertmanager.yml"

@@ -1,85 +1,159 @@
-# Contêineres, docker-compose e CI/CD
+# SolidaryTech - Execução Local com Docker Compose
 
-## 1. Validação local (docker-compose)
+Este documento explica como executar o ambiente completo de microsserviços localmente usando Docker Compose.
 
-**Windows (PowerShell, com Docker Desktop aberto):**
+## Pré-requisitos
 
-```powershell
-.\scripts\testar-local.ps1          # sobe o compose, roda o teste de fumaça e derruba tudo
-.\scripts\testar-local.ps1 -Manter  # idem, mas mantém o ambiente no ar
-```
+- **Docker** >= 24.0
+- **Docker Compose** >= 2.20 (plugin `docker compose` ou `docker-compose` standalone)
+- **Make** (opcional, para usar os atalhos do Makefile)
 
-Se o PowerShell bloquear scripts: `powershell -ExecutionPolicy Bypass -File .\scripts\testar-local.ps1`.
+## Estrutura dos Serviços
 
-**Linux, macOS ou Git Bash/WSL:**
+| Serviço | Porta | Descrição |
+|---------|-------|-----------|
+| `ngo-service` | 8081 | API de ONGs (PostgreSQL) |
+| `donation-service` | 8082 | API de Doações (PostgreSQL + SQS) |
+| `volunteer-service` | 8083 | API de Voluntários (DynamoDB) |
+| `ngo-service-db` | 5442 | PostgreSQL para ONGs |
+| `donation-service-db` | 5443 | PostgreSQL para Doações |
+| `elasticmq` | 9324/9325 | SQS local (compatível AWS) |
+| `dynamodb` | 8000 | DynamoDB local (em memória) |
+| `dynamodb-init` | - | Job único para criar tabela no DynamoDB |
+
+## Variáveis de Ambiente
+
+Crie um arquivo `.env` na pasta `docker/` (ou exporte no shell) com:
 
 ```bash
-docker compose up -d --build --wait   # sobe os 3 serviços e as dependências locais
-./scripts/smoke-test.sh               # health, conteúdo das respostas e evento no SQS
+# Senhas dos bancos (opcional - têm defaults)
+NGO_DB_PASSWORD=sua_senha_segura
+DONATION_DB_PASSWORD=sua_senha_segura
+```
+
+> **Nota**: Se não definir, usa-se `ngo_service` e `donation_service` como senhas padrão.
+
+## Como Executar
+
+### Opção 1: Docker Compose Direto
+
+```bash
+cd code/fiap-phase5/docker
+
+# Subir todos os serviços
+docker compose up -d
+
+# Ver logs
+docker compose logs -f
+
+# Parar
+docker compose down
+
+# Parar e remover volumes (dados dos bancos)
 docker compose down -v
 ```
 
-| Contêiner | Porta | Papel |
-|---|---|---|
-| `ngo-service` | 8081 | API de ONGs (PostgreSQL `ngo-db`) |
-| `donation-service` | 8082 | API de doações (PostgreSQL `donation-db` + fila SQS) |
-| `volunteer-service` | 8083 | API de voluntários (DynamoDB) |
-| `elasticmq` | 9324 | SQS local; fila `solidarytech-donations` |
-| `dynamodb` / `dynamodb-init` | 8000 | DynamoDB Local; a tabela `SolidaryTechVolunteers` é criada na subida |
+### Opção 2: Usando Makefile (se existir)
 
-As senhas locais podem ser trocadas copiando `.env.example` para `.env`.
-Os serviços falam com a AWS local por `AWS_ENDPOINT_URL_SQS` e `AWS_ENDPOINT_URL_DYNAMODB`,
-variáveis padrão dos SDKs; o código não precisa mudar entre o local e a AWS.
+```bash
+cd code/fiap-phase5/docker
 
-## 2. Workflows
-
-| Arquivo | Função |
-|---|---|
-| `microservice.yml` | Orquestrador: detecta o que mudou, resolve o ambiente e chama o template do serviço |
-| `template-python.yml` | ruff, pytest, bandit e Trivy (código) para `ngo-service` e `volunteer-service` |
-| `template-go.yml` | golangci-lint, `go test`, gosec e Trivy (código) para `donation-service` |
-| `template-image.yml` | Auto-version, hadolint, build, Trivy (imagem), push no ECR e tag Git |
-
-```
-mudança em <serviço>/ → qualidade (lint, testes, SAST, SCA) → versão → build → Trivy na imagem → ECR → tag Git
+make up        # Sobe tudo
+make logs      # Mostra logs
+make down      # Para tudo
+make clean     # Para e remove volumes
 ```
 
-| Evento | Ambiente | Publica no ECR | Tag da imagem |
-|---|---|---|---|
-| PR para `develop`/`staging`/`main` | pela branch de destino | não | só build local |
-| Push em `develop` | DEV | sim | `v1.2.0-dev.<run>` |
-| Push em `staging` | STG | sim | `v1.2.0-stg.<run>` |
-| Push em `main` | PRD | sim | `v1.2.0` + tag Git `<serviço>/v1.2.0` |
-| Execução manual | escolhido | somente em `develop`/`staging`/`main` | conforme acima |
+## Verificação de Saúde
 
-Achados `HIGH`/`CRITICAL` do Trivy com correção disponível interrompem o pipeline antes do push.
+Todos os serviços possuem healthchecks. Aguarde alguns segundos após `up -d` e verifique:
 
-### Auto-version
+```bash
+# Status dos containers
+docker compose ps
 
-`.github/scripts/next-version.sh` calcula a versão de cada serviço pelas tags `<serviço>/vX.Y.Z`
-e pelos commits que alteraram a pasta do serviço (Conventional Commits):
+# Healthchecks individuais
+docker inspect --format='{{.State.Health.Status}}' ngo-service
+docker inspect --format='{{.State.Health.Status}}' donation-service
+docker inspect --format='{{.State.Health.Status}}' volunteer-service
+```
 
-| Commit | Efeito |
-|---|---|
-| `feat!:` ou `BREAKING CHANGE` no corpo | major |
-| `feat:` | minor |
-| qualquer outro (`fix:`, `chore:`…) | patch |
+Quando todos estiverem `healthy`, as APIs estarão disponíveis em:
 
-A primeira versão é `1.0.0`. Reexecutar um commit já versionado devolve a mesma versão.
+- **NGO Service**: http://localhost:8081
+- **Donation Service**: http://localhost:8082
+- **Volunteer Service**: http://localhost:8083
 
-### Pré-requisitos
+Endpoints de health check:
+- `GET /health` em cada serviço
 
-1. **Repositórios no ECR** com o mesmo nome do serviço (`ngo-service`, `donation-service`,
-   `volunteer-service`), criados pelo Terraform com as tags de FinOps. O pipeline não os cria.
-2. **Secrets** (Settings → Secrets and variables → Actions), um conjunto por ambiente usado:
-   `AWS_ACCESS_KEY_ID_<ENV>`, `AWS_SECRET_ACCESS_KEY_<ENV>` e `AWS_SESSION_TOKEN_<ENV>`,
-   com `<ENV>` = `DEV`, `STG` ou `PRD`. Com uma única conta AWS, repita as mesmas credenciais.
-3. Em *Settings → Actions → General*, permitir que workflows tenham **leitura e escrita**
-   (necessário para criar as tags de versão).
+## Acesso aos Bancos de Dados
 
-## 3. go.sum
+### PostgreSQL (NGO)
+```bash
+psql -h localhost -p 5442 -U ngo_service -d ngo_db
+# Senha: valor de NGO_DB_PASSWORD ou 'ngo_service'
+```
 
-O código original não traz `go.sum`; por isso o Dockerfile e o pipeline executam `go mod tidy`.
-Para builds reproduzíveis, rode `go mod tidy` em `donation-service`, versione `go.mod` e `go.sum`
-e troque, no `Dockerfile`, o trecho de build por `COPY go.mod go.sum ./` + `RUN go mod download`
-+ `COPY *.go ./`.
+### PostgreSQL (Donation)
+```bash
+psql -h localhost -p 5443 -U donation_service -d donation_db
+# Senha: valor de DONATION_DB_PASSWORD ou 'donation_service'
+```
+
+### DynamoDB Local
+```bash
+# AWS CLI apontando para local
+aws dynamodb list-tables --endpoint-url http://localhost:8000 --region us-east-1
+```
+
+### ElasticMQ (SQS)
+- Interface web: http://localhost:9325
+- API: http://localhost:9324
+
+## Troubleshooting
+
+### Porta já em uso
+Se houver conflito nas portas (8081, 8082, 8083, 5442, 5443, 8000, 9324, 9325):
+```bash
+# Verifique o que está usando a porta
+lsof -i :8081
+
+# Ou altere as portas no docker-compose.yml (seção ports)
+```
+
+### Healthcheck falhando
+```bash
+# Veja logs do serviço com problema
+docker compose logs ngo-service
+
+# Reinicie apenas esse serviço
+docker compose restart ngo-service
+```
+
+### Limpar tudo e recomeçar
+```bash
+docker compose down -v
+docker compose build --no-cache
+docker compose up -d
+```
+
+### Permissões de volumes (Linux)
+Se houver erro de permissão nos volumes `$HOME/Docker/volumes/`:
+```bash
+sudo chown -R $USER:$USER $HOME/Docker/volumes
+```
+
+## Rede
+
+Todos os serviços comunicam-se pela rede `solidarytech` (subnet `172.16.0.0/24`). Dentro dos containers, use os nomes dos serviços como hostnames (ex: `ngo-service-db:5432`).
+
+## Build das Imagens
+
+As imagens são construídas a partir dos `Dockerfile` em cada microsserviço (`../ms/<service>/Dockerfile`). O `docker compose up` faz o build automaticamente na primeira vez.
+
+Para forçar rebuild:
+```bash
+docker compose build --no-cache
+docker compose up -d
+```

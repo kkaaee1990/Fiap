@@ -1,0 +1,74 @@
+name: donation-service
+namespace: application
+port: 8082
+replicas: 1
+resources:
+  limits:
+    cpu: "200m"
+    memory: "512Mi"
+  requests:
+    cpu: "100m"
+    memory: "256Mi"
+image:
+  repository: 668297135165.dkr.ecr.us-east-1.amazonaws.com
+  name: donation-service
+  tag: "v1.0.0-25-DEV"
+  pullPolicy: IfNotPresent
+configmap:
+  PORT: "8082"
+  AWS_SQS_URL: "https://sqs.us-east-1.amazonaws.com/566588798505/queue-toggle-master"
+  AWS_ENDPOINT_URL_SQS: "https://sqs.us-east-1.amazonaws.com"
+  AWS_REGION: "us-east-1"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy.monitoring.svc.cluster.local:4318"
+  OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+  OTEL_SERVICE_NAME: "donation-service"
+secrets:
+  DATABASE_URL:
+  AWS_ACCESS_KEY_ID:
+  AWS_SECRET_ACCESS_KEY:
+  AWS_SESSION_TOKEN:
+probes:
+  startup:
+    path: /health
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    failureThreshold: 9
+  liveness:
+    path: /health
+    initialDelaySeconds: 10
+    periodSeconds: 20
+    failureThreshold: 3
+  readiness:
+    path: /health
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    failureThreshold: 3
+service:
+  type: ClusterIP
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8082"
+    prometheus.io/path: "/metrics"
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8082"
+  prometheus.io/path: "/metrics"
+hpa:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 5
+  averageCpuUtilization: 90
+  averageMemoryUtilization: 90
+keda:
+  enabled: true
+  type: aws-sqs-queue
+  minReplicaCount: 0
+  maxReplicaCount: 5
+  cooldownPeriod: 30
+  pollingInterval: 10
+  queueLength: "5"
+  awsRegion: "us-east-1"
+  queueURL: "solidarytech-donations"
+  awsAccessKeyId: ""
+  awsSecretAccessKey: ""
+  awsSessionToken: ""

@@ -18,6 +18,27 @@ module "network" {
   security_group_public_description    = var.security_group_public_description
   security_group_private_ingress_rules = var.security_group_private_ingress_rules
   security_group_public_ingress_rules  = var.security_group_public_ingress_rules
+  public_subnet_name                   = var.public_subnet_name
+  eks_subnet_names                     = var.eks_subnet_names
+  rds_subnet_names                     = var.rds_subnet_names
+}
+
+### MODULE EC2
+module "ec2" {
+  source                          = "./modules/ec2"
+  environment                     = var.environment
+  ec2_instance_name               = var.ec2_instance_name
+  ec2_ami_id                      = var.ec2_ami_id
+  ec2_instance_type               = var.ec2_instance_type
+  ec2_subnet_id                   = module.network.public_subnet_ids[0]
+  ec2_associate_public_ip_address = var.ec2_associate_public_ip_address
+  ec2_security_group_ids          = [module.network.sg_public_id]
+  ec2_key_name                    = var.ec2_key_name
+  ec2_monitoring                  = var.ec2_monitoring
+  ec2_root_volume_size            = var.ec2_root_volume_size
+  ec2_root_volume_type            = var.ec2_root_volume_type
+  ec2_encrypted                   = var.ec2_encrypted
+  ec2_delete_on_termination       = var.ec2_delete_on_termination
 }
 
 ### MODULE SQS
@@ -37,7 +58,7 @@ module "sqs" {
 locals {
   rds_db_passwords = {
     "ngo_db"       = var.rds_password_ngo_db
-    "donations_db" = var.rds_password_donation_db
+    "donation_db"  = var.rds_password_donation_db
     "grafana_db"   = var.rds_password_grafana_db
   }
 
@@ -63,10 +84,6 @@ module "rds" {
   rds_subnet_ids             = module.network.rds_subnet_ids
   rds_vpc_security_group_ids = [module.network.sg_private_id]
   rds_apply_immediately      = var.rds_apply_immediately
-
-  rds_backup_retention_period = var.rds_backup_retention_period
-  rds_multi_az                = var.rds_multi_az
-  rds_deletion_protection     = var.rds_deletion_protection
 }
 
 ### MODULE EKS
@@ -94,32 +111,6 @@ module "dynamodb" {
   dynamodb_hash_key       = var.dynamodb_hash_key
   dynamodb_range_key      = var.dynamodb_range_key
   dynamodb_attributes     = var.dynamodb_attributes
-
-  dynamodb_global_secondary_indexes = var.dynamodb_global_secondary_indexes
-  dynamodb_point_in_time_recovery   = var.dynamodb_point_in_time_recovery
-}
-
-### MODULE REDIS
-# Opcional: nenhum microsserviço usa Redis hoje (ver recomendação FinOps no README)
-moved {
-  from = module.redis
-  to   = module.redis[0]
-}
-
-module "redis" {
-  count = var.create_redis ? 1 : 0
-
-  source                     = "./modules/redis"
-  environment                = var.environment
-  redis_cluster_id           = var.redis_cluster_id
-  redis_engine               = var.redis_engine
-  redis_node_type            = var.redis_node_type
-  redis_num_cache_nodes      = var.redis_num_cache_nodes
-  redis_parameter_group_name = var.redis_parameter_group_name
-  redis_port                 = var.redis_port
-  redis_subnet_group_name    = var.redis_subnet_group_name
-  redis_security_group_ids   = [module.network.sg_private_id]
-  redis_subnet_ids           = module.network.redis_subnet_ids
 }
 
 ### MODULE ECR
@@ -129,25 +120,17 @@ module "ecr" {
   ecr_repositories = var.ecr_repositories
 }
 
-### MODULE GITHUB RUNNER (self-hosted, dentro da VPC)
-# O endpoint do EKS é privado: workflows que usam kubectl/helm (Argo CD, monitoring,
-# New Relic) precisam de um runner com rota interna até a API do cluster.
-module "github_runner" {
-  count  = var.github_runner_enabled ? 1 : 0
-  source = "./modules/github-runner"
-
-  environment           = var.environment
-  runner_name           = var.github_runner_name
-  github_repository     = var.github_repository
-  github_runner_pat     = var.github_runner_pat
-  runner_labels         = var.github_runner_labels
-  runner_version        = var.github_runner_version
-  kubectl_version       = var.github_runner_kubectl_version
-  instance_type         = var.github_runner_instance_type
-  root_volume_size      = var.github_runner_root_volume_size
-  subnet_id             = module.network.private_vm_subnet_ids[0]
-  security_group_ids    = [module.network.sg_private_id]
-  instance_profile_name = var.github_runner_instance_profile
-
-  depends_on = [module.network]
-}
+### MODULE REDIS
+#module "redis" {
+#  source                     = "./modules/redis"
+#  environment                = var.environment
+#  redis_cluster_id           = var.redis_cluster_id
+#  redis_engine               = var.redis_engine
+#  redis_node_type            = var.redis_node_type
+#  redis_num_cache_nodes      = var.redis_num_cache_nodes
+#  redis_parameter_group_name = var.redis_parameter_group_name
+#  redis_port                 = var.redis_port
+#  redis_subnet_group_name    = var.redis_subnet_group_name
+#  redis_security_group_ids   = [module.network.sg_private_id]
+#  redis_subnet_ids           = module.network.redis_subnet_ids
+#}

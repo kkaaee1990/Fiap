@@ -1,15 +1,15 @@
 name: "🔧 Install Monitoring Stack"
 
 on:
-  # Só em push/dispatch: estes workflows instalam no cluster e não devem rodar em PR não revisado
   push:
     branches: [ develop, staging, main ]
     paths:
-      - 'eks/alloy/**'
-      - 'eks/grafana/**'
-      - 'eks/loki/**'
-      - 'eks/prometheus/**'
-      - 'eks/tempo/**'
+      - 'eks/monitoring-stack/**'
+      - '.github/workflows/monitoring.yml'
+  pull_request:
+    branches: [ develop, staging, main ]
+    paths:
+      - 'eks/monitoring-stack/**'
       - '.github/workflows/monitoring.yml'
   workflow_dispatch:
     inputs:
@@ -30,6 +30,7 @@ on:
           - loki
           - prometheus
           - tempo
+          - newrelic
 
 jobs:
   changes:
@@ -41,10 +42,11 @@ jobs:
       loki: ${{ steps.filter.outputs.loki }}
       prometheus: ${{ steps.filter.outputs.prometheus }}
       tempo: ${{ steps.filter.outputs.tempo }}
+      newrelic: ${{ steps.filter.outputs.newrelic }}
       environment: ${{ steps.resolve.outputs.ENV }}
     steps:
       - name: 📥 Checkout (full history)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -63,19 +65,21 @@ jobs:
 
       - name: 🔍 Filter changed paths
         id: filter
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        uses: dorny/paths-filter@v3
         with:
           filters: |
             alloy:
-              - 'eks/alloy/**'
+              - 'eks/monitoring-stack/alloy/**'
             grafana:
-              - 'eks/grafana/**'
+              - 'eks/monitoring-stack/grafana/**'
             loki:
-              - 'eks/loki/**'
+              - 'eks/monitoring-stack/loki/**'
             prometheus:
-              - 'eks/prometheus/**'
+              - 'eks/monitoring-stack/prometheus/**'
             tempo:
-              - 'eks/tempo/**'
+              - 'eks/monitoring-stack/tempo/**'
+            newrelic:
+              - 'eks/monitoring-stack/newrelic/**'
 
   install-grafana:
     name: "📦 Install grafana"
@@ -89,9 +93,10 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'grafana'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
+
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -99,7 +104,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        uses: azure/setup-helm@v4
         with:
           version: v3.14.4
 
@@ -117,44 +122,20 @@ jobs:
           helm repo update grafana-community
 
       - name: 📦 Install Grafana
-        working-directory: eks/grafana
+        working-directory: eks/monitoring-stack/grafana
         env:
-          GRAFANA_DB_HOST: ${{ secrets.GRAFANA_DB_HOST }}
-          GRAFANA_DB_USER: ${{ secrets.GRAFANA_DB_USER }}
-          # Mesma senha usada pelo Terraform no RDS do Grafana
-          GRAFANA_DB_PASSWORD: ${{ secrets.GRAFANA_DB_PASSWORD || secrets.RDS_PASSWORD_GRAFANA_DB }}
-          GRAFANA_ADMIN_USER: ${{ secrets.GRAFANA_ADMIN_USER }}
-          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          GRAFANA_DB_HOST: ${{ secrets[format('GRAFANA_DB_HOST_{0}', needs.changes.outputs.environment)] }}
+          GRAFANA_DB_USER: ${{ secrets[format('GRAFANA_DB_USER_{0}', needs.changes.outputs.environment)] }}
+          GRAFANA_DB_PASSWORD: ${{ secrets[format('GRAFANA_DB_PASSWORD_{0}', needs.changes.outputs.environment)] }}
         run: |
           kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
-
-          # Segredos do Grafana vêm dos GitHub Secrets (nada de senha versionada no Git).
-          # Sem GRAFANA_ADMIN_PASSWORD: reaproveita a senha atual do cluster ou gera uma aleatória.
-          current=$(kubectl -n ${{ env.NAMESPACE }} get secret grafana-secrets \
-            -o jsonpath='{.data.admin-password}' 2>/dev/null | base64 -d || true)
-          ADMIN_PASSWORD="${GRAFANA_ADMIN_PASSWORD:-$current}"
-          [ -n "$ADMIN_PASSWORD" ] || ADMIN_PASSWORD=$(openssl rand -base64 24)
-          echo "::add-mask::$ADMIN_PASSWORD"
-          if [ -z "$GRAFANA_DB_PASSWORD" ]; then
-            echo "::error title=Grafana::Cadastre RDS_PASSWORD_GRAFANA_DB (ou GRAFANA_DB_PASSWORD) nos GitHub Secrets."
-            exit 1
+          kubectl apply -f secrets.yaml
+          if [ -n "$GRAFANA_DB_PASSWORD" ]; then
+            kubectl patch secret grafana-secrets -n ${{ env.NAMESPACE }} --type merge -p "{\"stringData\":{\"postgres-user\":\"${GRAFANA_DB_USER:-grafana}\",\"postgres-password\":\"$GRAFANA_DB_PASSWORD\"}}"
           fi
-          kubectl create secret generic grafana-secrets -n ${{ env.NAMESPACE }} \
-            --from-literal=admin-user="${GRAFANA_ADMIN_USER:-admin}" \
-            --from-literal=admin-password="$ADMIN_PASSWORD" \
-            --from-literal=postgres-user="${GRAFANA_DB_USER:-grafana}" \
-            --from-literal=postgres-password="$GRAFANA_DB_PASSWORD" \
-            --dry-run=client -o yaml | kubectl apply -f -
-
           kubectl apply -f dashboards.yaml
           HELM_EXTRA_ARGS=""
-          if [ -z "$GRAFANA_DB_HOST" ]; then
-            # Descobre o endpoint do RDS do Grafana provisionado pelo Terraform
-            GRAFANA_DB_HOST=$(aws rds describe-db-instances --db-instance-identifier rds-solidary-grafana \
-              --query 'DBInstances[0].Endpoint.Address' --output text 2>/dev/null || true)
-            echo "Endpoint do RDS do Grafana: ${GRAFANA_DB_HOST:-não encontrado}"
-          fi
-          if [ -n "$GRAFANA_DB_HOST" ] && [ "$GRAFANA_DB_HOST" != "None" ]; then
+          if [ -n "$GRAFANA_DB_HOST" ]; then
             HELM_EXTRA_ARGS="--set grafana\.ini.database.host=$GRAFANA_DB_HOST"
           fi
           helm upgrade --install grafana --version 14.4.0 grafana-community/grafana --namespace ${{ env.NAMESPACE }} --create-namespace --values values.yaml $HELM_EXTRA_ARGS
@@ -171,9 +152,10 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'prometheus'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
+
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -181,7 +163,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        uses: azure/setup-helm@v4
         with:
           version: v3.14.4
 
@@ -199,7 +181,7 @@ jobs:
           helm repo update prometheus-community
 
       - name: 📦 Install Prometheus
-        working-directory: eks/prometheus
+        working-directory: eks/monitoring-stack/prometheus
         run: |
           helm upgrade --install prometheus --version 29.44.0 prometheus-community/prometheus --namespace ${{ env.NAMESPACE }} --create-namespace --values values.yaml
 
@@ -215,9 +197,10 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'loki'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
+
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -225,7 +208,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        uses: azure/setup-helm@v4
         with:
           version: v3.14.4
 
@@ -243,7 +226,7 @@ jobs:
           helm repo update grafana-community
 
       - name: 📦 Install Loki
-        working-directory: eks/loki
+        working-directory: eks/monitoring-stack/loki
         run: |
           helm upgrade --install loki --version 21.0.0 grafana-community/loki --namespace ${{ env.NAMESPACE }} --create-namespace --values values.yaml
 
@@ -259,9 +242,10 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'alloy'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
+
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -269,7 +253,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        uses: azure/setup-helm@v4
         with:
           version: v3.14.4
 
@@ -286,25 +270,10 @@ jobs:
           helm repo add grafana https://grafana.github.io/helm-charts
           helm repo update grafana
 
-      - name: 🔐 Secret do New Relic para o Alloy (OTLP)
-        env:
-          NEW_RELIC_LICENSE_KEY: ${{ secrets.NEW_RELIC_LICENSE_KEY }}
-        run: |
-          kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
-          if [ -z "$NEW_RELIC_LICENSE_KEY" ]; then
-            echo "::warning title=New Relic::NEW_RELIC_LICENSE_KEY vazio: traces irão só para o Tempo."
-            exit 0
-          fi
-          kubectl create secret generic newrelic-otlp -n ${{ env.NAMESPACE }} \
-            --from-literal=license-key="$NEW_RELIC_LICENSE_KEY" \
-            --dry-run=client -o yaml | kubectl apply -f -
-
       - name: 📦 Install Alloy
-        working-directory: eks/alloy
+        working-directory: eks/monitoring-stack/alloy
         run: |
           helm upgrade --install alloy  --version 1.15.0 grafana/alloy --namespace ${{ env.NAMESPACE }} --create-namespace --values values.yaml
-          # O config-reloader está desligado: reinicia para carregar o novo config.alloy
-          kubectl -n ${{ env.NAMESPACE }} rollout restart deployment/alloy
 
   install-tempo:
     name: "📦 Install tempo"
@@ -318,9 +287,10 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'tempo'))
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
+
       - name: 🔧 Configure AWS
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
           aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
@@ -328,7 +298,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: 🔧 Setup Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        uses: azure/setup-helm@v4
         with:
           version: v3.14.4
 
@@ -346,6 +316,65 @@ jobs:
           helm repo update grafana-community
 
       - name: 📦 Install Tempo
-        working-directory: eks/tempo
+        working-directory: eks/monitoring-stack/tempo
         run: |
           helm upgrade --install tempo  --version 3.2.1 grafana-community/tempo --namespace ${{ env.NAMESPACE }} --create-namespace --values values.yaml
+
+  install-newrelic:
+    name: "📦 Install new relic"
+    needs: changes
+    runs-on: [self-hosted, eks, private]
+    env:
+      AWS_REGION: "us-east-1"
+      NAMESPACE: "newrelic"
+      KSM_IMAGE_VERSION: "v2.13.0"
+    if: |
+      needs.changes.outputs.newrelic == 'true'
+      || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'newrelic'))
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', needs.changes.outputs.environment)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', needs.changes.outputs.environment)] }}
+          aws-session-token: ${{ secrets[format('AWS_SESSION_TOKEN_{0}', needs.changes.outputs.environment)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔧 Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.4
+
+      - name: 🔧 Configure kubectl for EKS
+        run: |
+          aws eks update-kubeconfig --region ${{ env.AWS_REGION }} --name ${{ secrets[format('EKS_CLUSTER_NAME_{0}', needs.changes.outputs.environment)] }}
+
+      - name: 🔍 Verify Connection & Deploy
+        run: |
+          kubectl get nodes
+
+      - name: 🔍 Add New Relic Helm repo
+        run: |
+          helm repo add newrelic https://helm-charts.newrelic.com
+          helm repo update newrelic
+
+      - name: 📦 Install New Relic
+        working-directory: eks/monitoring-stack/newrelic
+        env: 
+          NEW_RELIC_LICENSE_KEY: ${{ secrets[format('NEW_RELIC_LICENSE_KEY_{0}', needs.changes.outputs.environment)] }}
+          EKS_CLUSTER_NAME: ${{ secrets[format('EKS_CLUSTER_NAME_{0}', needs.changes.outputs.environment)] }}
+        run: |
+          if [ -z "$NEW_RELIC_LICENSE_KEY" ]; then
+            echo "ERROR: NEW_RELIC_LICENSE_KEY secret is empty!"
+            exit 1
+          fi
+          helm upgrade --install newrelic-bundle newrelic/nri-bundle \
+            --namespace ${{ env.NAMESPACE }} \
+            --create-namespace \
+            --values values.yaml \
+            --set global.licenseKey="$NEW_RELIC_LICENSE_KEY" \
+            --set global.cluster="${EKS_CLUSTER_NAME:-eks-solidarytech}"
+          kubectl apply -f instrumentation.yaml

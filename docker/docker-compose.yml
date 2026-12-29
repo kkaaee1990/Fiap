@@ -1,137 +1,175 @@
-# Validação local dos 3 microsserviços (rodar na raiz do repositório):
-#   docker compose -f docker/docker-compose.yml up --build
-# Credenciais abaixo são apenas locais; sobrescreva via docker/.env (veja docker/.env.example).
-
-name: solidarytech
-
-x-aws-local: &aws-local
-  AWS_REGION: us-east-1
-  AWS_ACCESS_KEY_ID: local
-  AWS_SECRET_ACCESS_KEY: local
-
 services:
   ngo-service:
     build: ../ms/ngo-service
     image: ngo-service:local
+    container_name: ngo-service
+    restart: always
     environment:
       PORT: "8081"
-      DATABASE_URL: postgres://ngo:${NGO_DB_PASSWORD:-ngo_local}@ngo-db:5432/ngo_db
+      DATABASE_URL: "postgres://ngo_service:${NGO_DB_PASSWORD:-ngo_service}@ngo-service-db:5432/ngo_db"
     ports:
       - "8081:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 30s
     depends_on:
-      ngo-db:
+      ngo-service-db:
         condition: service_healthy
-    networks: [solidarytech]
+    networks:
+      - solidarytech
 
   donation-service:
     build: ../ms/donation-service
     image: donation-service:local
+    container_name: donation-service
+    restart: always
     environment:
-      <<: *aws-local
       PORT: "8082"
-      DATABASE_URL: postgres://donation:${DONATION_DB_PASSWORD:-donation_local}@donation-db:5432/donation_db?sslmode=disable
-      AWS_SQS_URL: http://elasticmq:9324/000000000000/solidarytech-donations
-      AWS_ENDPOINT_URL_SQS: http://elasticmq:9324
+      DATABASE_URL: "postgres://donation_service:${DONATION_DB_PASSWORD:-donation_service}@donation-service-db:5432/donation_db"
+      AWS_SQS_URL: "http://elasticmq:9324/000000000000/solidarytech-donations"
+      AWS_ENDPOINT_URL_SQS: "http://elasticmq:9324"
+      AWS_REGION: "us-east-1"
+      AWS_ACCESS_KEY_ID: "local"
+      AWS_SECRET_ACCESS_KEY: "local"
     ports:
       - "8082:8082"
     depends_on:
-      donation-db:
+      donation-service-db:
         condition: service_healthy
       elasticmq:
         condition: service_started
-    networks: [solidarytech]
+    networks: 
+      - solidarytech
 
   volunteer-service:
     build: ../ms/volunteer-service
     image: volunteer-service:local
+    container_name: volunteer-service
+    restart: always
     environment:
-      <<: *aws-local
       PORT: "8083"
-      AWS_DYNAMODB_TABLE: SolidaryTechVolunteers
-      AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:8000
+      AWS_DYNAMODB_TABLE: "SolidaryTechVolunteers"
+      AWS_ENDPOINT_URL_DYNAMODB: "http://dynamodb:8000"
+      AWS_REGION: "us-east-1"
+      AWS_ACCESS_KEY_ID: "local"
+      AWS_SECRET_ACCESS_KEY: "local"
     ports:
       - "8083:8083"
     depends_on:
       dynamodb-init:
         condition: service_completed_successfully
-    networks: [solidarytech]
+      dynamodb:
+        condition: service_started
+    networks: 
+      - solidarytech
 
-  ngo-db:
+  ngo-service-db:
     image: postgres:17-alpine
+    container_name: ngo-service-db
+    restart: always
     environment:
-      POSTGRES_USER: ngo
-      POSTGRES_PASSWORD: ${NGO_DB_PASSWORD:-ngo_local}
+      POSTGRES_USER: ngo_service
+      POSTGRES_PASSWORD: ${NGO_DB_PASSWORD:-ngo_service}
       POSTGRES_DB: ngo_db
     ports:
-      - "127.0.0.1:5442:5432"
+      - "5442:5432"
     volumes:
-      - ngo-db-data:/var/lib/postgresql/data
+      - $HOME/Docker/volumes/ngo-db-data:/var/lib/postgresql/data
       - ../ms/ngo-service/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ngo -d ngo_db"]
+      test: ["CMD-SHELL", "pg_isready -U ngo_service -d ngo_db"]
       interval: 5s
       timeout: 3s
-      retries: 10
-    networks: [solidarytech]
+      retries: 3
+    networks: 
+      - solidarytech
 
-  donation-db:
+  donation-service-db:
     image: postgres:17-alpine
+    container_name: donation-service-db
+    restart: always
     environment:
-      POSTGRES_USER: donation
-      POSTGRES_PASSWORD: ${DONATION_DB_PASSWORD:-donation_local}
+      POSTGRES_USER: donation_service
+      POSTGRES_PASSWORD: ${DONATION_DB_PASSWORD:-donation_service}
       POSTGRES_DB: donation_db
     ports:
-      - "127.0.0.1:5443:5432"
+      - "5443:5432"
     volumes:
-      - donation-db-data:/var/lib/postgresql/data
+      - $HOME/Docker/volumes/donation-db-data:/var/lib/postgresql/data
       - ../ms/donation-service/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U donation -d donation_db"]
+      test: ["CMD-SHELL", "pg_isready -U donation_service -d donation_db"]
       interval: 5s
       timeout: 3s
       retries: 10
-    networks: [solidarytech]
+    networks: 
+      - solidarytech
 
   # SQS local compatível com a API da AWS
   elasticmq:
     image: softwaremill/elasticmq-native:1.7.1
+    container_name: elasticmq
+    restart: always
     ports:
-      - "127.0.0.1:9324:9324"
-      - "127.0.0.1:9325:9325"
+      - "9324:9324"
+      - "9325:9325"
     volumes:
       - ./elasticmq/elasticmq.conf:/opt/elasticmq.conf:ro
-    networks: [solidarytech]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9324/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 30s
+    networks: 
+      - solidarytech
 
   # DynamoDB local em memória (os dados somem ao derrubar o contêiner)
   dynamodb:
     image: amazon/dynamodb-local:3.3.0
-    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    container_name: dynamodb
+    restart: always
     ports:
-      - "127.0.0.1:8000:8000"
-    networks: [solidarytech]
+      - "8000:8000"
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    healthcheck:
+      test: ["CMD-SHELL", "echo > /dev/tcp/localhost/8000 || exit 1"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s
+    networks:
+      - solidarytech
 
   # Tarefa única: cria a tabela usando a imagem do próprio volunteer-service (já tem boto3)
   dynamodb-init:
     build: ../ms/volunteer-service
     image: volunteer-service:local
-    entrypoint: ["python", "/init/create-dynamodb-table.py"]
+    container_name: dynamodb-init
+    restart: no
     environment:
-      <<: *aws-local
       AWS_DYNAMODB_TABLE: SolidaryTechVolunteers
       AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:8000
+      AWS_REGION: "us-east-1"
+      AWS_ACCESS_KEY_ID: "local"
+      AWS_SECRET_ACCESS_KEY: "local"
     volumes:
       - ./dynamodb/create-dynamodb-table.py:/init/create-dynamodb-table.py:ro
     depends_on:
       - dynamodb
-    restart: "no"
     healthcheck:
       disable: true
-    networks: [solidarytech]
-
-volumes:
-  ngo-db-data:
-  donation-db-data:
+    entrypoint: ["python", "/init/create-dynamodb-table.py"]
+    networks: 
+      - solidarytech
 
 networks:
   solidarytech:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.16.0.0/24
+          gateway: 172.16.0.1

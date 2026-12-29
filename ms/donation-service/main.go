@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,7 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/joho/godotenv"
-	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -51,84 +50,85 @@ func main() {
 	// Usado pelo HEALTHCHECK do Docker: a imagem distroless não tem curl.
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			log.Fatalf("PORT inválida: %q", port)
+			logger.Error("PORT inválida", "port", port)
+			os.Exit(1)
 		}
 		if err := probe("http://127.0.0.1:" + port + "/health"); err != nil {
-			log.Fatalf("healthcheck falhou: %v", err)
+			logger.Error("healthcheck falhou", "error", err)
+			os.Exit(1)
 		}
 		return
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	shutdownTracing, err := setupTracing(ctx)
+	tp, err := setupTracerProvider()
 	if err != nil {
-		log.Printf("OpenTelemetry desativado: %v", err)
-	} else if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
-		log.Printf("OpenTelemetry ativo: traces para %s", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
+		logger.Error("falha ao configurar o OpenTelemetry", "error", err)
+		os.Exit(1)
 	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := tp.Shutdown(shutdownCtx); err != nil {
+			logger.Error("falha ao encerrar o OpenTelemetry", "error", err)
+		}
+	}()
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		log.Fatal("DATABASE_URL é obrigatória")
+		logger.Error("DATABASE_URL é obrigatória")
+		os.Exit(1)
 	}
 
 	db, err := sql.Open("pgx", dbURL)
 	if err != nil {
-		log.Fatalf("Erro ao configurar o banco de dados: %v", err)
+		logger.Error("erro ao configurar o banco de dados", "error", err)
+		os.Exit(1)
 	}
 	if err := db.Ping(); err != nil {
-		log.Fatalf("Erro ao conectar ao banco de dados: %v", err)
+		logger.Error("erro ao conectar ao banco de dados", "error", err)
+		os.Exit(1)
 	}
-	log.Println("Conectado ao PostgreSQL (donation-service).")
+	logger.Info("Conectado ao PostgreSQL (donation-service).")
 
 	var sqsSvc *sqs.Client
 	queueURL := os.Getenv("AWS_SQS_URL")
 	region := os.Getenv("AWS_REGION")
 	if queueURL != "" && region != "" {
-		cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
+		cfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion(region))
 		if err != nil {
-			log.Fatalf("Erro ao carregar a configuração da AWS: %v", err)
+			logger.Error("erro ao carregar a configuração da AWS", "error", err)
+			os.Exit(1)
 		}
-		// Gera spans das chamadas ao SQS dentro do mesmo trace da doação
-		otelaws.AppendMiddlewares(&cfg.APIOptions)
 		sqsSvc = sqs.NewFromConfig(cfg)
-		log.Println("Integração com AWS SQS ativada.")
+		logger.Info("Integração com AWS SQS ativada.")
 	}
 
 	app := &App{DB: db, SqsSvc: sqsSvc, SqsQueueURL: queueURL}
 
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           app.handler(newHTTPMetrics()),
+		Handler:           app.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	go func() {
-		log.Printf("donation-service rodando na porta %s", port)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("Erro no servidor HTTP: %v", err)
+		<-signals
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			logger.Error("falha ao encerrar o servidor HTTP", "error", err)
 		}
 	}()
 
-	// SIGTERM do Kubernetes: para de aceitar conexões, conclui as requisições em andamento
-	// e envia os últimos spans (evita erros 5xx durante rolling updates e consumo de Error Budget).
-	<-ctx.Done()
-	log.Println("Encerrando o donation-service...")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		log.Printf("Erro ao encerrar o servidor HTTP: %v", err)
-	}
-	if err := shutdownTracing(shutdownCtx); err != nil {
-		log.Printf("Erro ao encerrar o OpenTelemetry: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		log.Printf("Erro ao fechar o banco de dados: %v", err)
+	logger.Info("donation-service rodando", "port", port)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Error("erro do servidor HTTP", "error", err)
+		os.Exit(1)
 	}
 }
 
@@ -153,17 +153,17 @@ func probe(url string) error {
 	return nil
 }
 
-func (a *App) routes() *http.ServeMux {
+func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", a.HealthHandler)
 	mux.HandleFunc("/donations", a.DonationHandler)
-	return mux
+	return newHTTPHandler(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		log.Printf("Erro ao escrever resposta: %v", err)
+		logger.Error("erro ao escrever resposta", "error", err)
 	}
 }
 
@@ -174,32 +174,34 @@ func (a *App) HealthHandler(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) DonationHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	l := loggerFrom(r.Context())
 
 	if r.Method == http.MethodPost {
 		var d Donation
 		if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
+			l.Info("payload inválido", "error", err)
 			http.Error(w, `{"error":"Payload inválido"}`, http.StatusBadRequest)
 			return
 		}
 
 		d.Status = "APPROVED" // Simulação de gateway de pagamento
-		ctx, span := startDBSpan(r.Context(), "INSERT", "donations")
-		err := a.DB.QueryRowContext(ctx,
+		dbCtx, dbSpan := startDBSpan(r.Context(), "insert", "INSERT INTO donations (ngo_id, amount, donor_name, status) VALUES ($1, $2, $3, $4) RETURNING id, created_at")
+		defer dbSpan.End()
+		err := a.DB.QueryRowContext(dbCtx,
 			"INSERT INTO donations (ngo_id, amount, donor_name, status) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
 			d.NgoID, d.Amount, d.DonorName, d.Status,
 		).Scan(&d.ID, &d.CreatedAt)
-		endSpan(span, err)
 
 		if err != nil {
-			log.Printf("Erro ao salvar doação: %v", err)
+			dbSpan.RecordError(err)
+			dbSpan.SetStatus(codes.Error, err.Error())
+			l.Error("erro ao salvar doação", "error", err)
 			http.Error(w, `{"error":"Erro interno"}`, http.StatusInternalServerError)
 			return
 		}
 
 		if a.SqsSvc != nil {
-			// O envio é assíncrono, mas o span do SQS continua no mesmo trace da requisição
-			eventCtx := trace.ContextWithSpanContext(context.Background(), trace.SpanContextFromContext(r.Context()))
-			go a.sendNotificationEvent(eventCtx, d)
+			go a.sendNotificationEvent(context.WithoutCancel(r.Context()), d)
 		}
 
 		writeJSON(w, http.StatusCreated, d)
@@ -207,12 +209,11 @@ func (a *App) DonationHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodGet {
-		ctx, span := startDBSpan(r.Context(), "SELECT", "donations")
-		defer span.End()
-		rows, err := a.DB.QueryContext(ctx, "SELECT id, ngo_id, amount, donor_name, status, created_at FROM donations ORDER BY id DESC")
+		dbCtx, dbSpan := startDBSpan(r.Context(), "select", "SELECT id, ngo_id, amount, donor_name, status, created_at FROM donations ORDER BY id DESC")
+		defer dbSpan.End()
+		rows, err := a.DB.QueryContext(dbCtx, "SELECT id, ngo_id, amount, donor_name, status, created_at FROM donations ORDER BY id DESC")
 		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, "falha na consulta")
+			l.Error("erro ao consultar doações", "error", err)
 			http.Error(w, `{"error":"Erro interno"}`, http.StatusInternalServerError)
 			return
 		}
@@ -222,14 +223,16 @@ func (a *App) DonationHandler(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var d Donation
 			if err := rows.Scan(&d.ID, &d.NgoID, &d.Amount, &d.DonorName, &d.Status, &d.CreatedAt); err != nil {
-				log.Printf("Erro ao ler doação: %v", err)
+				l.Error("erro ao ler doação", "error", err)
 				http.Error(w, `{"error":"Erro interno"}`, http.StatusInternalServerError)
 				return
 			}
 			donations = append(donations, d)
 		}
 		if err := rows.Err(); err != nil {
-			log.Printf("Erro ao listar doações: %v", err)
+			dbSpan.RecordError(err)
+			dbSpan.SetStatus(codes.Error, err.Error())
+			l.Error("erro ao listar doações", "error", err)
 			http.Error(w, `{"error":"Erro interno"}`, http.StatusInternalServerError)
 			return
 		}
@@ -241,36 +244,42 @@ func (a *App) DonationHandler(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, `{"error":"Método não permitido"}`, http.StatusMethodNotAllowed)
 }
 
-// startDBSpan cria um span de cliente para uma operação no PostgreSQL.
-func startDBSpan(ctx context.Context, operation, table string) (context.Context, trace.Span) {
-	return tracer.Start(ctx, operation+" "+table,
-		trace.WithSpanKind(trace.SpanKindClient),
-		trace.WithAttributes(
-			attribute.String("db.system.name", "postgresql"),
-			attribute.String("db.operation.name", operation),
-			attribute.String("db.collection.name", table),
-		),
-	)
-}
+func (a *App) sendNotificationEvent(ctx context.Context, d Donation) {
+	tracer := otel.Tracer("donation-service")
+	ctx, span := tracer.Start(ctx, "send donation notification", trace.WithSpanKind(trace.SpanKindClient))
+	defer span.End()
 
-func endSpan(span trace.Span, err error) {
+	body, err := json.Marshal(d)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
+		loggerFrom(ctx).Error("falha ao preparar evento SQS", "error", err)
+		return
 	}
-	span.End()
-}
 
-func (a *App) sendNotificationEvent(parent context.Context, d Donation) {
-	body, _ := json.Marshal(d)
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	_, err := a.SqsSvc.SendMessage(ctx, &sqs.SendMessageInput{
+	_, err = a.SqsSvc.SendMessage(ctx, &sqs.SendMessageInput{
 		MessageBody: aws.String(string(body)),
 		QueueUrl:    aws.String(a.SqsQueueURL),
 	})
 	if err != nil {
-		log.Printf("Falha ao despachar evento SQS: %v", err)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		loggerFrom(ctx).Error("falha ao despachar evento SQS", "error", err)
 	}
+}
+
+func startDBSpan(ctx context.Context, operation, statement string) (context.Context, trace.Span) {
+	tracer := otel.Tracer("donation-service")
+	ctx, span := tracer.Start(ctx, "db "+operation,
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			attribute.String("db.system", "postgresql"),
+			attribute.String("db.operation", operation),
+			attribute.String("statement", statement),
+		),
+	)
+	return ctx, span
 }

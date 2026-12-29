@@ -1,0 +1,185 @@
+name: "📦 Template · Microservice"
+
+on:
+  workflow_call:
+    inputs:
+      service-name:
+        required: true
+        type: string
+      working-dir:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+      language:
+        required: true
+        type: string
+      python-version:
+        required: false
+        type: string
+        default: "3.13"
+      go-version:
+        required: false
+        type: string
+        default: "1.27"
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  ms:
+    name: "📦 ${{ inputs.service-name }}"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-dir }}
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 🔧 Setup Python ${{ inputs.python-version }}
+        if: inputs.language == 'python'
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: pip
+          cache-dependency-path: ${{ inputs.working-dir }}/requirements.txt
+
+      # Python steps
+      - name: 📦 Instalar dependências Python
+        if: inputs.language == 'python'
+        run: pip install -r requirements.txt
+
+      - name: 🔍 Lint (ruff)
+        if: inputs.language == 'python'
+        run: |
+          pip install ruff
+          ruff check .
+
+      - name: 🧪 Testes (pytest)
+        if: inputs.language == 'python'
+        run: |
+          pip install pytest
+          pytest
+
+      - name: 🔍 SAST (bandit)
+        if: inputs.language == 'python'
+        run: |
+          pip install bandit
+          bandit -r . --severity-level high
+
+      # GO steps
+      - name: 🔧 Setup Go ${{ inputs.go-version }}
+        if: inputs.language == 'go'
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ inputs.go-version }}
+          check-latest: true
+          cache: true
+          cache-dependency-path: ${{ inputs.working-dir }}/go.sum
+
+      - name: 📦 Resolver módulos Go
+        if: inputs.language == 'go'
+        env:
+          GOPROXY: https://proxy.golang.org
+        run: |
+          go mod tidy
+          go mod download
+
+      - name: 🔍 Lint (golangci-lint)
+        if: inputs.language == 'go'
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: ${{ inputs.working-dir }}
+
+      - name: 🧪 Testes (go test)
+        if: inputs.language == 'go'
+        run: go test -race -cover ./...
+
+      - name: 🔍 SAST (gosec)
+        if: inputs.language == 'go'
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high ./...
+
+      # Steps for both languages
+      - name: 🔍 SCA, segredos e configuração (trivy fs)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: ${{ inputs.working-dir }}
+          format: table
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: 🔍 Lint do Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: ${{ inputs.working-dir }}/Dockerfile
+          failure-threshold: error
+
+      - name: 🔧 Configurar credenciais AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id:     ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', inputs.environment)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', inputs.environment)] }}
+          aws-session-token:     ${{ secrets[format('AWS_SESSION_TOKEN_{0}', inputs.environment)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🐳 Login no Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: 🐳 Build Image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REPOSITORY: ${{ inputs.service-name }}
+          IMAGE_TAG: v1.0.0-${{ github.run_number }}-${{ inputs.environment }}
+        run: |
+          docker build -t $REGISTRY/$REPOSITORY:$IMAGE_TAG .
+
+      - name: 🛡️ Scan de vulnerabilidades (trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: '${{ steps.login-ecr.outputs.registry }}/${{ inputs.service-name }}:v1.0.0-${{ github.run_number }}-${{ inputs.environment }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          scanners: vuln,secret
+          severity: 'CRITICAL'
+
+      - name: 🐳 Push para o ECR
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REPOSITORY: ${{ inputs.service-name }}
+          IMAGE_TAG: v1.0.0-${{ github.run_number }}-${{ inputs.environment }}
+        run: |
+          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+
+      - name: 📝 Atualizar tag da imagem no values.yaml
+        working-directory: ${{ inputs.working-dir }}/deploy
+        env:
+          IMAGE_TAG: v1.0.0-${{ github.run_number }}-${{ inputs.environment }}
+        run: |
+          yq -i '.image.tag = env(IMAGE_TAG)' values.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add values.yaml
+          git commit -m "chore: update image tag to ${IMAGE_TAG}" || true
+          attempt=0
+          while ! git push; do
+            attempt=$((attempt + 1))
+            if [ $attempt -ge 3 ]; then
+              echo "Push failed after 3 attempts"
+              exit 1
+            fi
+            echo "Push rejected, retrying in $((attempt * 5))s... (attempt $attempt/5)"
+            sleep $((attempt * 5))
+            git pull --rebase --autostash origin $(basename $GITHUB_REF) || true
+          done

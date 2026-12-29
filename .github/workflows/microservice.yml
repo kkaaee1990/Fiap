@@ -7,20 +7,19 @@ on:
       - "ms/ngo-service/**"
       - "ms/donation-service/**"
       - "ms/volunteer-service/**"
-      - "ruff.toml"
-      - "scripts/next-version.sh"
+      - "ms/github-webhook/**"
       - ".github/workflows/microservice.yml"
-      - ".github/workflows/template-*.yml"
+      - ".github/workflows/template-python.yml"
+      - ".github/workflows/template-go.yml"
   pull_request:
     branches: [develop, staging, main]
     paths:
       - "ms/ngo-service/**"
       - "ms/donation-service/**"
       - "ms/volunteer-service/**"
-      - "ruff.toml"
-      - "scripts/next-version.sh"
-      - ".github/workflows/microservice.yml"
-      - ".github/workflows/template-*.yml"
+      - "ms/github-webhook/**"
+      - ".github/workflows/template-python.yml"
+      - ".github/workflows/template-go.yml"
   workflow_dispatch:
     inputs:
       service:
@@ -28,7 +27,7 @@ on:
         required: true
         type: choice
         default: all
-        options: [all, ngo-service, donation-service, volunteer-service]
+        options: [all, ngo-service, donation-service, volunteer-service, github-webhook]
       environment:
         description: "Ambiente de destino"
         required: true
@@ -39,10 +38,10 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Não cancela execuções que podem estar publicando imagens
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+#concurrency:
+#  group: ${{ github.workflow }}-${{ github.ref }}
+#  # Não cancela execuções que podem estar publicando imagens
+#  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -50,115 +49,113 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      #pull-requests: read
     outputs:
       ngo: ${{ steps.filter.outputs.ngo }}
       donation: ${{ steps.filter.outputs.donation }}
       volunteer: ${{ steps.filter.outputs.volunteer }}
-      environment: ${{ steps.resolve.outputs.environment }}
-      push: ${{ steps.resolve.outputs.push }}
+      github-webhook: ${{ steps.filter.outputs.github-webhook }}
+      environment: ${{ steps.resolve.outputs.ENV }}
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
         with:
-          persist-credentials: false
+          fetch-depth: 0
 
       - name: 🔍 Resolver ambiente
         id: resolve
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_ENV: ${{ inputs.environment }}
-          REF_NAME: ${{ github.ref_name }}
-          BASE_REF: ${{ github.base_ref }}
         run: |
-          # develop → DEV, staging → STG, main → PRD (em PR vale a branch de destino)
-          branch="$REF_NAME"
-          [ "$EVENT_NAME" = "pull_request" ] && branch="$BASE_REF"
-          case "$branch" in
-            main)    environment=PRD ;;
-            staging) environment=STG ;;
-            *)       environment=DEV ;;
-          esac
-          [ "$EVENT_NAME" = "workflow_dispatch" ] && environment="$INPUT_ENV"
-
-          # Só publica no ECR em push/dispatch nas branches de ambiente (nunca em PR)
-          push=false
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            case "$REF_NAME" in develop|staging|main) push=true ;; esac
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "ENV=${{ inputs.environment }}" >> "$GITHUB_OUTPUT"
+          else
+            case "${{ github.ref_name }}" in
+              develop) echo "ENV=DEV"  >> "$GITHUB_OUTPUT" ;;
+              staging)  echo "ENV=STG"  >> "$GITHUB_OUTPUT" ;;
+              main)     echo "ENV=PRD" >> "$GITHUB_OUTPUT" ;;
+            esac
           fi
-          echo "environment=$environment" >> "$GITHUB_OUTPUT"
-          echo "push=$push" >> "$GITHUB_OUTPUT"
 
       - name: 🔍 Filtrar caminhos alterados
         id: filter
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        uses: dorny/paths-filter@v4
         with:
           filters: |
             ngo:
               - 'ms/ngo-service/**'
-              - 'ruff.toml'
-              - 'scripts/next-version.sh'
-              - '.github/workflows/*.yml'
             donation:
               - 'ms/donation-service/**'
-              - 'scripts/next-version.sh'
-              - '.github/workflows/*.yml'
             volunteer:
               - 'ms/volunteer-service/**'
-              - 'ruff.toml'
-              - 'scripts/next-version.sh'
-              - '.github/workflows/*.yml'
+            github-webhook:
+              - 'ms/github-webhook/**'
 
   # ===========================================================================
   # Python
   # ===========================================================================
   ngo-service:
-    name: "🐍 ngo-service"
+    name: "📦 ngo-service"
     needs: changes
     if: |
       needs.changes.outputs.ngo == 'true'
-      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","ngo-service"]'), inputs.service))
+      || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'ngo-service'))
     permissions:
       contents: write
-    uses: ./.github/workflows/template-python.yml
+    uses: ./.github/workflows/template-ms.yml
     with:
       service-name: ngo-service
       working-dir: ms/ngo-service
       environment: ${{ needs.changes.outputs.environment }}
-      push-image: ${{ needs.changes.outputs.push == 'true' }}
+      language: python
     secrets: inherit
 
   volunteer-service:
-    name: "🐍 volunteer-service"
+    name: "📦 volunteer-service"
     needs: changes
     if: |
       needs.changes.outputs.volunteer == 'true'
-      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","volunteer-service"]'), inputs.service))
+      || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'volunteer-service'))
     permissions:
       contents: write
-    uses: ./.github/workflows/template-python.yml
+    uses: ./.github/workflows/template-ms.yml
     with:
       service-name: volunteer-service
       working-dir: ms/volunteer-service
       environment: ${{ needs.changes.outputs.environment }}
-      push-image: ${{ needs.changes.outputs.push == 'true' }}
+      language: python
     secrets: inherit
+
+  githhub-webhook:
+    name: "📦 github-webhook"
+    needs: changes
+    if: |
+      needs.changes.outputs.github-webhook == 'true'
+      || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'github-webhook'))
+    permissions:
+      contents: write
+    uses: ./.github/workflows/template-ms.yml
+    with:
+      service-name: github-webhook
+      working-dir: ms/github-webhook
+      environment: ${{ needs.changes.outputs.environment }}
+      language: python
+    secrets: inherit
+
 
   # ===========================================================================
   # Go
   # ===========================================================================
   donation-service:
-    name: "🔵 donation-service"
+    name: "📦 donation-service"
     needs: changes
     if: |
       needs.changes.outputs.donation == 'true'
-      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","donation-service"]'), inputs.service))
+      || (github.event_name == 'workflow_dispatch' && (inputs.service == 'all' || inputs.service == 'donation-service'))
     permissions:
       contents: write
-    uses: ./.github/workflows/template-go.yml
+    uses: ./.github/workflows/template-ms.yml
     with:
       service-name: donation-service
       working-dir: ms/donation-service
       environment: ${{ needs.changes.outputs.environment }}
-      push-image: ${{ needs.changes.outputs.push == 'true' }}
+      language: go
     secrets: inherit

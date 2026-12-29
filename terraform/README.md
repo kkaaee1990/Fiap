@@ -1,6 +1,23 @@
 # Terraform | SolidaryTech
 
-A infraestrutura da Fase 5 reutiliza e adapta os módulos de `fiap-phase4/terraform`. O stack inclui VPC/sub-redes, EKS, três instâncias RDS PostgreSQL (`ngo_db`, `donations_db` e `grafana_db`), Redis (opcional), SQS com DLQ, a tabela DynamoDB `SolidaryTechVolunteers`, repositórios ECR para `ngo-service`, `donation-service` e `volunteer-service` e um **runner self-hosted do GitHub Actions** dentro da VPC.
+A infraestrutura da Fase 5 reutiliza e adapta os módulos de `fiap-phase4/terraform`. O stack inclui VPC/sub-redes, EKS, três instâncias RDS PostgreSQL, Redis (desabilitado por padrão), SQS com DLQ, DynamoDB, EC2 e repositórios ECR para `ngo-service`, `donation-service` e `grafana`.
+
+## Recursos criados
+
+A execução do Terraform provisiona os seguintes recursos na região definida pelo ambiente (`us-east-1` para prd, `us-west-2` para dr):
+
+| Módulo | Recursos |
+|--------|----------|
+| `network` | VPC, sub-redes públicas/privadas/RDS/EKS, Internet Gateway, NAT Gateway, EIP, tabelas de rota, security groups (público e privado) |
+| `ec2` | 1 instância EC2 (Amazon Linux 2023, `t3.micro`) na sub-rede pública com security group público |
+| `sqs` | Fila SQS com `max_receive_count` configurado (comportamento de DLQ via redrive) |
+| `rds` | 3 instâncias RDS PostgreSQL: `ngo_db`, `donation_db`, `grafana_db` na sub-rede privada |
+| `eks` | Cluster EKS com node group (capacity type SPOT) nas sub-redes EKS |
+| `dynamodb` | Tabela DynamoDB com billing mode provisionado ou sob demanda |
+| `ecr` | Repositórios ECR: `ngo-service`, `donation-service`, `volunteer-service` (e `helm/microservice` no prd) |
+| `redis` | Comentado em `main.tf`; não é provisionado atualmente |
+
+Todos os recursos AWS que aceitam tags recebem as tags FinOps padrão (`Project`, `Environment`, `CostCenter`, `ManagedBy`). A região de DR é um espelho modular em `us-west-2` com CIDR, nomes e state separados.
 
 ## Tags FinOps
 
@@ -15,18 +32,18 @@ As mesmas tags são usadas na região de DR. Alguns objetos auxiliares da AWS, c
 
 ## Convenção das variáveis Terraform
 
-As variáveis de entrada usam nomes em `snake_case`, com o serviço ou recurso no prefixo quando isso ajuda a identificar o escopo. Os parâmetros de rede e segurança usam termos completos, como `vpc_cidr_block`, `create_nat_gateway` e `security_group_private_ingress_rules`. Os arquivos `environment/dev.tfvars` e `environment/dr.tfvars` acompanham os nomes definidos em `variables.tf` e mantêm apenas configurações não sensíveis.
+As variáveis de entrada usam nomes em `snake_case`, com o serviço ou recurso no prefixo quando isso ajuda a identificar o escopo. Os parâmetros de rede e segurança usam termos completos, como `vpc_cidr_block`, `create_nat_gateway` e `security_group_private_ingress_rules`. Os arquivos `environment/prd.tfvars` e `environment/dr.tfvars` acompanham os nomes definidos em `variables.tf` e mantêm apenas configurações não sensíveis.
 
-Os secrets cadastrados em **Settings → Secrets and variables → Actions** são consumidos diretamente pelo workflow. Os secrets `RDS_PASSWORD_*` são mapeados para as variáveis Terraform `rds_password_*` (nomes por banco: `ngo`, `donation` e `grafana`).
+Os nomes cadastrados em **Settings → Secrets and variables → Actions** são consumidos diretamente pelo workflow e permanecem os mesmos. Em especial, os secrets `RDS_PASSWORD_*` continuam mapeados para as variáveis Terraform `rds_password_*` via `TF_VAR_*`.
 
 ## State remoto no S3
 
 A configuração do backend está em [`backend.tf`](backend.tf): `backend "s3" {}`. O bucket não é criado pelo stack Terraform: ele precisa existir antes do `terraform init`, pois o próprio state deve estar disponível antes de o Terraform criar recursos. O workflow passa os parâmetros do backend no `terraform init`.
 
-O state DEV e o state DR ficam no mesmo bucket, em chaves separadas:
+O state PRD e o state DR ficam no mesmo bucket, em chaves separadas:
 
-- `solidarytech/dev/terraform.tfstate`
-- `solidarytech/dr/terraform.tfstate`
+- `terraform/prd/tech-challenge-5.tfstate` (prd)
+- `solidarytech/dr/terraform.tfstate` (dr)
 
 Crie um bucket único na conta Academy, na região `us-east-1`, com versionamento, criptografia e bloqueio de acesso público. Exemplo PowerShell (troque o nome por um globalmente único):
 
@@ -40,36 +57,90 @@ aws s3api put-public-access-block --bucket $tfStateBucket --public-access-block-
 
 Se já tiver um bucket, confirme que ele está privado, criptografado e com versionamento habilitado. Terraform 1.10 ou superior usa o lockfile do S3 (`use_lockfile=true`) para evitar duas execuções simultâneas sobre o mesmo state.
 
-Para uso local, copie `bootstrap/remote/dev-backend.tfvars.example` para `dev-backend.tfvars` e `dr-backend.tfvars.example` para `dr-backend.tfvars`, substitua o bucket e rode `terraform init -backend-config=bootstrap/remote/dev-backend.tfvars` dentro de `terraform/`. Esses arquivos locais são ignorados pelo Git.
+## Execução local
+
+1. Copie os arquivos de backend de exemplo para arquivos locais (ignorados pelo Git):
+
+   ```bash
+   cp bootstrap/remote/prd-backend.tfvars prd-backend.tfvars
+   cp bootstrap/remote/dr-backend.tfvars.example dr-backend.tfvars
+   ```
+
+2. Edite `prd-backend.tfvars` e `dr-backend.tfvars`, substituindo o bucket pelo criado no passo anterior.
+
+3. Defina as variáveis sensíveis via ambiente (não versionar):
+
+   ```bash
+   export TF_VAR_rds_password_ngo_db="<senha_forte>"
+   export TF_VAR_rds_password_donation_db="<senha_forte>"
+   export TF_VAR_rds_password_grafana_db="<senha_forte>"
+   ```
+
+4. Inicialize o Terraform com o backend remoto:
+
+   ```bash
+   terraform init -backend-config=prd-backend.tfvars
+   ```
+
+   Para o ambiente DR:
+
+   ```bash
+   terraform init -backend-config=dr-backend.tfvars
+   ```
+
+5. Valide as configurações:
+
+   ```bash
+   terraform validate
+   ```
+
+6. Gere o plano:
+
+   ```bash
+   terraform plan -var-file=environment/prd.tfvars
+   ```
+
+   Para DR:
+
+   ```bash
+   terraform plan -var-file=environment/dr.tfvars
+   ```
+
+7. Aplique as alterações:
+
+   ```bash
+   terraform apply -var-file=environment/prd.tfvars
+   ```
+
+O Terraform requer versão >= 1.15.0 e o provider AWS ~> 6.60.0 (veja [`version.tf`](version.tf)).
 
 ## GitHub Actions: cadastrar variáveis e secrets
 
-No repositório do GitHub, abra **Settings → Secrets and variables → Actions**. Cadastre as credenciais e senhas em **Secrets** (criptografados), nunca em **Variables**. Os arquivos `environment/dev.tfvars` e `environment/dr.tfvars` já versionam os valores não sensíveis de infraestrutura; não é necessário duplicá-los nos settings do GitHub.
+No repositório do GitHub, abra **Settings → Secrets and variables → Actions**. Cadastre as credenciais e senhas em **Secrets** (criptografados), nunca em **Variables**. Os arquivos `environment/prd.tfvars` e `environment/dr.tfvars` já versionam os valores não sensíveis de infraestrutura; não é necessário duplicá-los nos settings do GitHub.
 
 ### Actions Variables
 
-Crie estas duas variáveis em **Variables → New repository variable**:
+Crie estas variáveis em **Variables → New repository variable**:
 
 | Nome | Valor | Para que serve |
-|---|---|---|
+|------|-------|----------------|
 | `TF_STATE_BUCKET` | Nome exato do bucket S3 que você criou, por exemplo `solidarytech-tfstate-123456789012-lab` | Bucket remoto do Terraform state |
 | `TF_STATE_REGION` | `us-east-1` | Região onde está o bucket do state |
 
-Não precisa criar uma variável GitHub para `key`: o workflow a define automaticamente como `solidarytech/dev/terraform.tfstate` para o plan automático e `solidarytech/<ambiente>/terraform.tfstate` nas operações manuais (`dev` ou `dr`).
+Não precisa criar uma variável GitHub para `key`: o workflow a define automaticamente como `terraform/dev/tech-challenge-5.tfstate` para o plan automático e `solidarytech/<ambiente>/terraform.tfstate` nas operações manuais (`prd` ou `dr`).
 
 ### Actions Secrets
 
 Crie estes secrets em **Secrets → New repository secret**:
 
 | Nome | Valor a cadastrar | Origem/uso |
-|---|---|---|
-| `AWS_ACCESS_KEY_ID_PRD` | Access key da sessão AWS Academy ativa | Credencial temporária (os nomes sem `_PRD` ainda são aceitos pelo Terraform) |
-| `AWS_SECRET_ACCESS_KEY_PRD` | Secret access key da mesma sessão | Credencial temporária |
-| `AWS_SESSION_TOKEN_PRD` | Session token da mesma sessão | Obrigatório para credenciais temporárias da Academy |
-| `RDS_PASSWORD_NGO_DB` | Senha forte exclusiva do PostgreSQL `ngo_db` | Mapeada a `TF_VAR_rds_password_ngo_db` |
-| `RDS_PASSWORD_DONATION_DB` | Senha forte exclusiva do PostgreSQL `donations_db` | Mapeada a `TF_VAR_rds_password_donation_db` |
-| `RDS_PASSWORD_GRAFANA_DB` | Senha forte exclusiva do PostgreSQL `grafana_db` | Mapeada a `TF_VAR_rds_password_grafana_db`; o workflow do Grafana reutiliza |
-| `GH_RUNNER_PAT` | PAT fine-grained do GitHub (ver seção do runner) | Mapeado a `TF_VAR_github_runner_pat`; gravado no SSM como SecureString |
+|------|-------------------|------------|
+| `AWS_ACCESS_KEY_ID` | Access key da sessão AWS Academy ativa | Credencial temporária consumida pelo workflow |
+| `AWS_SECRET_ACCESS_KEY` | Secret access key da mesma sessão | Credencial temporária consumida pelo workflow |
+| `AWS_SESSION_TOKEN` | Session token da mesma sessão | Obrigatório para credenciais temporárias da Academy |
+| `RDS_PASSWORD_AUTH_DB` | Senha forte exclusiva do PostgreSQL `ngo_db` | Mapeada a `TF_VAR_rds_password_ngo_db` |
+| `RDS_PASSWORD_FLAGS_DB` | Senha forte exclusiva do PostgreSQL `donations_db` | Mapeada a `TF_VAR_rds_password_donation_db` |
+| `RDS_PASSWORD_TARGETING_DB` | Senha forte exclusiva do PostgreSQL `grafana_db` | Mapeada a `TF_VAR_rds_password_grafana_db` |
 
 Copie as três credenciais AWS do painel **AWS Details** do laboratório Academy. Elas expiram; atualize os três secrets AWS antes de cada PR/push que deva gerar plan ou execução manual. Não reutilize o token da sessão anterior. Plan automático de PR só recebe secrets quando o PR vem do mesmo repositório; PRs de forks não recebem essas credenciais. Para as senhas RDS, gere três valores independentes com pelo menos 8 caracteres; evite `/`, `@`, aspas e espaços, que podem ser rejeitados pelo PostgreSQL/AWS.
 
@@ -86,25 +157,6 @@ Para gerar apenas um plano, abra **Actions → Terraform Pipeline → Run workfl
 Configure as aprovações em **Settings → Environments** criando `terraform-apply` e `terraform-destroy`, e defina os revisores obrigatórios em cada ambiente. Sem revisores obrigatórios, o GitHub pode liberar esses jobs automaticamente.
 
 O workflow usa as Actions Variables e Secrets descritas acima. O bucket S3 e o state são preservados no `destroy`; os recursos associados ao ambiente selecionado são removidos.
-
-## Runner self-hosted do GitHub Actions
-
-O endpoint da API do EKS é **privado** (`endpoint_public_access = false`). Por isso, os workflows que usam `kubectl`/`helm` (Argo CD, monitoring e New Relic) rodam em `runs-on: [self-hosted, eks, private]`, e o módulo `modules/github-runner` cria esse runner:
-
-- EC2 `t3.small` Ubuntu 24.04 na sub-rede privada `snet-prod-pve-1a`, sem IP público (saída pelo NAT), IMDSv2 obrigatório e disco criptografado.
-- No boot, lê o PAT do SSM Parameter Store, pede um token de registro de 1 hora à API do GitHub e se registra com os labels `eks,private` (`--replace` reaproveita o mesmo nome quando a máquina é recriada).
-- Usa o `LabInstanceProfile` do Academy. O acesso ao cluster vem das credenciais `AWS_*_PRD` que os próprios workflows configuram (principal `voclabs`, já administrador do EKS).
-
-**Criar o PAT:** GitHub → *Settings → Developer settings → Fine-grained tokens → Generate new token*, com acesso **somente** ao repositório `kkaaee1990/Fiap` e a permissão *Repository permissions → Administration: Read and write*. Cadastre o valor no secret `GH_RUNNER_PAT` e rode `apply` em `dev`. Em ~3 minutos o runner aparece como **Idle** em *Settings → Actions → Runners*. Log de instalação na EC2: `/var/log/github-runner-setup.log`.
-
-Custo estimado: ~US$ 15/mês ligado 24×7. Como FinOps, dá para pará-lo fora das janelas de deploy, já que o Argo CD aplica as mudanças de dentro do cluster sem depender dele.
-
-## Dados, backup e FinOps
-
-- **RDS**: backups automáticos de 7 dias com point-in-time recovery (RPO ~5 min), storage gp3 criptografado, sem acesso público. Multi-AZ fica desligado (`rds_multi_az`) para não dobrar o custo; ligue para RTO menor.
-- **DynamoDB** `SolidaryTechVolunteers`: chave `volunteer_id`, GSI `ngo_id-index` para consulta por ONG, modo on-demand (absorve picos sem capacidade ociosa) e PITR de 35 dias.
-- **SQS**: fila e DLQ com criptografia gerenciada (SSE-SQS).
-- **Redis**: nenhum microsserviço usa hoje. Ficou atrás de `create_redis` (padrão `true`); definir `false` remove o nó `cache.t4g.micro` e é uma recomendação direta de otimização.
 
 ## Disaster Recovery
 

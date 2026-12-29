@@ -1,0 +1,42 @@
+name: "🚑 Self Automation: restart service on 5xx alert"
+
+on:
+  repository_dispatch:
+    types: [fiap-5xx-alert]
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Service to restart"
+        required: false
+      namespace:
+        description: "Kubernetes namespace"
+        required: false
+
+jobs:
+  restart:
+    name: "Restart ${{ github.event.client_payload.app }}"
+    runs-on: [self-hosted, eks, private]
+    steps:
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PRD }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PRD }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN_PRD }}
+          aws-region: us-east-1
+
+      - name: 🔧 Configure kubectl for EKS
+        run: |
+          aws eks update-kubeconfig --region us-east-1 --name ${{ secrets.EKS_CLUSTER_NAME_PRD }}
+
+      - name: 🔍 Verify connection
+        run: kubectl get nodes
+
+      - name: 🔄 Restart failing service
+        env:
+          SERVICE: ${{ github.event.client_payload.app }}
+          NAMESPACE: ${{ github.event.client_payload.namespace || inputs.namespace || 'application' }}
+        run: |
+          echo "Restarting $SERVICE in namespace $NAMESPACE"
+          kubectl rollout restart deployment/$SERVICE -n $NAMESPACE
+          kubectl rollout status deployment/$SERVICE -n $NAMESPACE --timeout=300s

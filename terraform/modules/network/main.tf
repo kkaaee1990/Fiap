@@ -48,7 +48,7 @@ resource "aws_eip" "nat_eip" {
 resource "aws_nat_gateway" "nat_gw" {
   count         = var.create_nat_gateway ? 1 : 0
   allocation_id = aws_eip.nat_eip[0].id
-  subnet_id     = aws_subnet.subnets["snet-prod-pub-1a"].id
+  subnet_id     = aws_subnet.subnets[var.public_subnet_name].id
 
   tags = {
     Name        = var.nat_gateway_name
@@ -74,7 +74,7 @@ resource "aws_route_table" "public" {
 }
 
 resource "aws_route_table_association" "public" {
-  subnet_id      = aws_subnet.subnets["snet-prod-pub-1a"].id
+  subnet_id      = aws_subnet.subnets[var.public_subnet_name].id
   route_table_id = aws_route_table.public.id
 }
 
@@ -97,11 +97,11 @@ resource "aws_route_table" "private" {
   }
 }
 
-### Associate all EXCEPT snet-prod-pub-1a with private route table
+### Associate all EXCEPT snet-prd-pub-1a with private route table
 resource "aws_route_table_association" "private" {
   for_each = {
     for name, subnet in var.subnets : name => subnet
-    if name != "snet-prod-pub-1a"
+    if name != var.public_subnet_name
   }
 
   subnet_id      = aws_subnet.subnets[each.key].id

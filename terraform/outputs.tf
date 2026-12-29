@@ -39,14 +39,14 @@ output "sg_public_id" {
   value = module.network.sg_public_id
 }
 
+### EC2
+output "ec2_instance_id" {
+  value = module.ec2.instance_id
+}
+
 ### SQS Output
 output "sqs_id" {
   value = module.sqs.sqs_id
-}
-
-output "sqs_url" {
-  description = "URL usada no ConfigMap do donation-service (AWS_SQS_URL)"
-  value       = module.sqs.sqs_id
 }
 
 ### DYNAMODB Output
@@ -84,17 +84,8 @@ output "database_endpoints" {
   value = module.rds.database_endpoints
 }
 
-output "database_addresses" {
-  value = module.rds.database_addresses
-}
-
 output "database_arns" {
   value = module.rds.database_arns
-}
-
-### RDS Output
-output "redis_endpoint" {
-  value = try(module.redis[0].redis_endpoint, null)
 }
 
 ### ECR Output
@@ -102,11 +93,7 @@ output "ecr_repository_urls" {
   value = module.ecr.repository_urls
 }
 
-### GITHUB RUNNER Output
-output "github_runner_instance_id" {
-  value = try(module.github_runner[0].instance_id, null)
-}
-
-output "github_runner_private_ip" {
-  value = try(module.github_runner[0].private_ip, null)
-}
+### REDIS Output
+#output "redis_endpoint" {
+#  value = module.redis.redis_endpoint
+#}

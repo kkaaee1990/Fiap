@@ -5,10 +5,10 @@ environment = "Production"
 aws_region = "us-west-2"
 
 ### NETWORK
-vpc_name             = "vpc-solidary-dr"
-vpc_cidr_block       = "10.20.0.0/16"
-vpc_instance_tenancy = "default"
-create_nat_gateway   = true
+vpc_name               = "vpc-prd-solidary"
+vpc_cidr_block         = "10.20.0.0/16"
+vpc_instance_tenancy   = "default"
+create_nat_gateway = true
 subnets = {
   "snet-prod-aks-1a" = { cidr = "10.20.0.0/23", az = "us-west-2a" }
   "snet-prod-aks-1b" = { cidr = "10.20.2.0/23", az = "us-west-2b" }
@@ -18,17 +18,31 @@ subnets = {
   "snet-prod-pve-1b" = { cidr = "10.20.7.0/24", az = "us-west-2b" }
   "snet-prod-pub-1a" = { cidr = "10.20.200.0/24", az = "us-west-2a" }
 }
-security_group_private_name        = "solidary-dr-private"
+security_group_private_name        = "nsg-dr-solidary-private"
 security_group_private_description = "Security group for private network"
-security_group_public_name         = "solidary-dr-public"
+security_group_public_name         = "nsg-dr-solidary-public"
 security_group_public_description  = "Security group for public network"
-igw_name                           = "igw-solidary-dr"
-eip_name                           = "eip-nat-solidary-dr"
-nat_gateway_name                   = "nat-solidary-dr"
-route_table_public_name            = "rt-solidary-dr-public"
-route_table_private_name           = "rt-solidary-dr-private"
+igw_name                        = "igw-dr-solidary"
+eip_name                        = "eip-nat-dr-solidary"
+nat_gateway_name                = "nat-dr-solidary"
+route_table_public_name         = "rt-dr-solidary-public"
+route_table_private_name        = "rt-dr-solidary-private"
 
 security_group_private_ingress_rules = [
+  {
+    description  = "Allow HTTPS from SG Public"
+    from_port    = 443
+    to_port      = 443
+    protocol     = "tcp"
+    is_sg_public = true
+  },
+  {
+    description  = "Allow Postgres from SG Public"
+    from_port    = 5432
+    to_port      = 5432
+    protocol     = "tcp"
+    is_sg_public = true
+  },
   {
     description = "Allow traffic from VPC"
     from_port   = 0
@@ -38,10 +52,44 @@ security_group_private_ingress_rules = [
   }
 ]
 
-security_group_public_ingress_rules = []
+security_group_public_ingress_rules = [
+  {
+    description = "Allow HTTP from internet"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["45.166.204.142/32"]
+  },
+  {
+    description = "Allow HTTPS from internet"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["45.166.204.142/32"]
+  },
+  {
+    description = "Allow SSH from internet"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["45.166.204.142/32"]
+  }
+]
+
+### EC2
+ec2_instance_name               = "ec2-dr-solidary-01"
+ec2_ami_id                      = "ami-025d99823a4caad37"
+ec2_instance_type               = "t3.micro"
+ec2_associate_public_ip_address = true
+ec2_key_name                    = "ec2-prd-iac-key"
+ec2_monitoring                  = false
+ec2_root_volume_size            = 8
+ec2_root_volume_type            = "gp3"
+ec2_encrypted                   = true
+ec2_delete_on_termination       = true
 
 ### SQS
-sqs_name                       = "solidary-donation-events-dr"
+sqs_name                       = "sqs-prd-solidary-donations"
 sqs_delay_seconds              = 90
 sqs_max_message_size           = 2048
 sqs_message_retention_seconds  = 86400
@@ -52,22 +100,21 @@ sqs_max_receive_count          = 4
 ### RDS POSTGRES
 rds_database_instances = [
   {
-    name     = "rds-solidary-ngo"
+    name     = "rds-prd-solidary-ngo"
     db_name  = "ngo_db"
     username = "postgres"
     password = ""
   },
   {
-    name     = "rds-solidary-donation"
-    db_name  = "donations_db"
+    name     = "rds-prd-solidary-donation"
+    db_name  = "donation_db"
     username = "postgres"
     password = ""
   },
-  # Banco do Grafana (estado de dashboards/alertas). O volunteer-service usa DynamoDB, não Postgres.
   {
-    name     = "rds-solidary-grafana"
+    name     = "rds-prd-solidary-grafana"
     db_name  = "grafana_db"
-    username = "grafana"
+    username = "postgres"
     password = ""
   },
 ]
@@ -77,84 +124,52 @@ rds_engine               = "postgres"
 rds_engine_version       = "17"
 rds_parameter_group_name = "default.postgres17"
 rds_skip_final_snapshot  = true
-rds_subnet_name          = "rds-solidary-dr-subnets"
+rds_subnet_name          = "rds-prd-solidary-subnet-group"
 rds_apply_immediately    = true
 
-# Backups automáticos (point-in-time recovery). Multi-AZ desligado para caber no orçamento.
-rds_backup_retention_period = 7
-rds_multi_az                = false
-rds_deletion_protection     = false
-
 ### EKS
-eks_cluster_name    = "eks-solidary-dr"
-eks_cluster_version = "1.36"
+eks_cluster_name    = "eks-dr-solidary"
+eks_cluster_version = "1.37"
 eks_node_groups = [
   {
-    name          = "solidary-dr-workers"
+    name          = "eks-dr-nodepool-solidary"
     instance_type = "t3.large"
-    desired_size  = 2
+    desired_size  = 1
     min_size      = 0
     max_size      = 4
   }
 ]
-eks_role_arn      = "arn:aws:iam::451740359962:role/LabRole"
-eks_principal_arn = "arn:aws:iam::451740359962:role/voclabs"
+eks_role_arn      = "arn:aws:iam::668297135165:role/LabRole"
+eks_principal_arn = "arn:aws:iam::668297135165:role/voclabs"
 eks_capacity_type = "SPOT"
 
-### DYNAMODB (volunteer-service)
-# On-demand: paga por requisição e absorve picos imprevisíveis sem throttling
-dynamodb_table_name     = "SolidaryTechVolunteers-dr"
-dynamodb_billing_mode   = "PAY_PER_REQUEST"
-dynamodb_read_capacity  = 0
-dynamodb_write_capacity = 0
-dynamodb_hash_key       = "volunteer_id"
+### DYNAMODB
+dynamodb_table_name     = "prd-solidarytechvolunteers"
+dynamodb_billing_mode   = "PROVISIONED"
+dynamodb_read_capacity  = 1
+dynamodb_write_capacity = 1
+dynamodb_hash_key       = "event_id"
 dynamodb_range_key      = null
 dynamodb_attributes = [
   {
-    name = "volunteer_id"
+    name = "event_id"
     type = "S"
-  },
-  {
-    name = "ngo_id"
-    type = "N"
   }
 ]
-# Consulta de voluntários por ONG (GET /volunteers/<ngo_id>) sem Scan na tabela inteira
-dynamodb_global_secondary_indexes = [
-  {
-    name     = "ngo_id-index"
-    hash_key = "ngo_id"
-  }
-]
-dynamodb_point_in_time_recovery = true
-
-### REDIS
-# FinOps: nenhum serviço usa Redis hoje; false remove o nó cache.t4g.micro
-create_redis               = true
-redis_cluster_id           = "redis-solidary-dr"
-redis_engine               = "redis"
-redis_node_type            = "cache.t4g.micro"
-redis_num_cache_nodes      = 1
-redis_parameter_group_name = "default.redis7"
-redis_port                 = 6379
-redis_subnet_group_name    = "redis-solidary-dr-subnets"
 
 ### ECR
 ecr_repositories = [
-  "ngo-service-dr",
-  "donation-service-dr",
-  "volunteer-service-dr",
+  "ngo-service",
+  "donation-service",
+  "volunteer-service",
+  "helm/microservice",
 ]
 
-### GITHUB RUNNER (self-hosted na sub-rede privada)
-# O PAT vem do secret GH_RUNNER_PAT (TF_VAR_github_runner_pat), nunca deste arquivo.
-# Ative ao subir o DR (desative o runner de us-east-1 antes, pois os labels são os mesmos)
-github_runner_enabled          = false
-github_repository              = "kkaaee1990/Fiap"
-github_runner_name             = "runner-solidary-dr"
-github_runner_labels           = ["eks", "private"]
-github_runner_version          = "2.339.0"
-github_runner_kubectl_version  = "1.36.0"
-github_runner_instance_type    = "t3.small"
-github_runner_root_volume_size = 30
-github_runner_instance_profile = "LabInstanceProfile"
+### REDIS
+#redis_cluster_id           = "redis-solidary-prd"
+#redis_engine               = "redis"
+#redis_node_type            = "cache.t4g.micro"
+#redis_num_cache_nodes      = 1
+#redis_parameter_group_name = "default.redis7"
+#redis_port                 = 6379
+#redis_subnet_group_name    = "redis-solidary-prd-subnets"

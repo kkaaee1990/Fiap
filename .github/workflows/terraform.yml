@@ -1,0 +1,229 @@
+name: "🌍 Terraform"
+
+on:
+  pull_request:
+    branches: [ develop, staging, main ]
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: [ develop, staging, main ]
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Ambiente"
+        required: true
+        type: choice
+        options: [ DEV, STG, PRD ]
+        default: DEV
+      operation:
+        description: "Terraform Plan/Apply/Destroy"
+        required: true
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+      confirm_destroy:
+        description: "Confirme que deseja realizar o Destroy"
+        required: false
+        type: boolean
+        default: false
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  terraform-plan:
+    name: "📋 Terraform Plan · ${{ github.ref_name }}"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔍 Definir ambiente
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENV_VAL="${{ inputs.environment }}"
+          else
+            case "${{ github.ref_name }}" in
+              develop) ENV_VAL=DEV ;;
+              staging)  ENV_VAL=STG ;;
+              main)     ENV_VAL=PRD ;;
+            esac
+          fi
+          echo "ENV=${ENV_VAL}" >> "$GITHUB_OUTPUT"
+          echo "ENV_LOWER=$(echo "${ENV_VAL}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: 🔧 Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', steps.resolve.outputs.ENV)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', steps.resolve.outputs.ENV)] }}
+          aws-session-token: ${{ secrets[format('AWS_SESSION_TOKEN_{0}', steps.resolve.outputs.ENV)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔍 Tflint
+        uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+
+      - name: 📋 Show tflint version
+        run: tflint --version
+
+      - name: 🔧 Tflint init
+        run: tflint --init
+
+      - name: 🔍 Tflint validate
+        run: tflint -f compact
+        continue-on-error: true
+
+      - name: 🛡️ Checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: terraform
+          quiet: true
+          framework: terraform
+          output_format: cli
+          output_file_path: console,terraform/.checkov/report.txt
+        continue-on-error: true
+
+      - name: 🔧 Format Check
+        run: terraform fmt -check -recursive
+        continue-on-error: true
+
+      - name: 🔧 Init
+        run: terraform init -backend-config="bootstrap/remote/${{ steps.resolve.outputs.ENV_LOWER }}-backend.tfvars"
+
+      - name: ✅ Validate
+        run: terraform validate
+
+      - name: 📋 Plan to Apply
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation != 'destroy' && inputs.confirm_destroy != 'true' }}
+        env:
+          TF_VAR_rds_password_donation_db: ${{ secrets[format('RDS_PASSWORD_DONATION_DB_{0}', steps.resolve.outputs.ENV)] }}
+          TF_VAR_rds_password_ngo_db: ${{ secrets[format('RDS_PASSWORD_NGO_DB_{0}', steps.resolve.outputs.ENV)] }}
+          TF_VAR_rds_password_grafana_db: ${{ secrets[format('RDS_PASSWORD_GRAFANA_DB_{0}', steps.resolve.outputs.ENV)] }}
+        run: terraform plan -var-file="environment/${{ steps.resolve.outputs.ENV_LOWER }}.tfvars" -out=tfplan-apply
+
+      - name: 📤 Upload tfplan for apply
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation != 'destroy' && inputs.confirm_destroy != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ steps.resolve.outputs.ENV }}-apply
+          path: terraform/tfplan-apply
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: 📋 Plan to Destroy
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'destroy' && inputs.confirm_destroy == 'true' }}
+        env:
+          TF_VAR_rds_password_donation_db: ${{ secrets[format('RDS_PASSWORD_DONATION_DB_{0}', steps.resolve.outputs.ENV)] }}
+          TF_VAR_rds_password_ngo_db: ${{ secrets[format('RDS_PASSWORD_NGO_DB_{0}', steps.resolve.outputs.ENV)] }}
+          TF_VAR_rds_password_grafana_db: ${{ secrets[format('RDS_PASSWORD_GRAFANA_DB_{0}', steps.resolve.outputs.ENV)] }}
+        run: terraform plan -destroy -var-file="environment/${{ steps.resolve.outputs.ENV_LOWER }}.tfvars" -out=tfplan-destroy
+
+      - name: 📤 Upload tfplan for apply
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'destroy' && inputs.confirm_destroy == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ steps.resolve.outputs.ENV }}-destroy
+          path: terraform/tfplan-destroy
+          retention-days: 7
+          if-no-files-found: error
+
+  terraform-apply:
+    name: "⚙️ Terraform Apply · ${{ github.ref_name }}"
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'apply' }}
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔍 Resolve environment
+        id: resolve
+        run: |
+          ENV_VAL="${{ inputs.environment }}"
+          echo "ENV=${ENV_VAL}" >> "$GITHUB_OUTPUT"
+          echo "ENV_LOWER=$(echo "${ENV_VAL}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: 🔧 Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.0
+
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', steps.resolve.outputs.ENV)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', steps.resolve.outputs.ENV)] }}
+          aws-session-token: ${{ secrets[format('AWS_SESSION_TOKEN_{0}', steps.resolve.outputs.ENV)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔧 Init
+        run: terraform init -backend-config="bootstrap/remote/${{ steps.resolve.outputs.ENV_LOWER }}-backend.tfvars"
+
+      - name: 📥 Download tfplan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}-apply
+          path: terraform
+
+      - name: ⚙️ Apply
+        run: terraform apply -auto-approve tfplan
+
+
+  terraform-destroy:
+    name: "💥 Destroy · ${{ inputs.environment }}"
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'destroy' && inputs.confirm_destroy == 'true' }}
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.0
+
+      - name: 🔍 Resolve environment (lowercase)
+        id: env-lower
+        run: echo "LOWER=$(echo '${{ inputs.environment }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: 🔧 Configure AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id:     ${{ secrets[format('AWS_ACCESS_KEY_ID_{0}', inputs.environment)] }}
+          aws-secret-access-key: ${{ secrets[format('AWS_SECRET_ACCESS_KEY_{0}', inputs.environment)] }}
+          aws-session-token:     ${{ secrets[format('AWS_SESSION_TOKEN_{0}', inputs.environment)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔧 Init
+        run: terraform init -backend-config="bootstrap/remote/${{ steps.env-lower.outputs.LOWER }}-backend.tfvars"
+
+      - name: 📥 Download destroy artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}-destroy
+          path: terraform
+
+      - name: ⚙️ Apply destroy
+        run: terraform apply -auto-approve tfplan-destroy

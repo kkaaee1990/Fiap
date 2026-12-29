@@ -23,13 +23,13 @@ output "private_route_table_id" {
 }
 
 output "public_subnet_ids" {
-  value = [aws_subnet.subnets["snet-prod-pub-1a"].id]
+  value = [aws_subnet.subnets[var.public_subnet_name].id]
 }
 
 output "private_subnet_ids" {
   value = [
     for name, subnet in aws_subnet.subnets : subnet.id
-    if name != "snet-prod-pub-1a"
+    if name != var.public_subnet_name
   ]
 }
 
@@ -42,30 +42,16 @@ output "sg_public_id" {
 }
 
 output "eks_subnet_ids" {
-  value = [
-    aws_subnet.subnets["snet-prod-aks-1a"].id,
-    aws_subnet.subnets["snet-prod-aks-1b"].id,
-  ]
+  value = [for name in var.eks_subnet_names : aws_subnet.subnets[name].id]
 }
 
 output "rds_subnet_ids" {
-  value = [
-    aws_subnet.subnets["snet-prod-rds-1a"].id,
-    aws_subnet.subnets["snet-prod-rds-1b"].id,
-  ]
+  value = [for name in var.rds_subnet_names : aws_subnet.subnets[name].id]
 }
 
-output "private_vm_subnet_ids" {
-  description = "Sub-redes privadas de uso geral (pve): runner self-hosted e outras VMs internas"
-  value = [
-    aws_subnet.subnets["snet-prod-pve-1a"].id,
-    aws_subnet.subnets["snet-prod-pve-1b"].id,
-  ]
-}
-
-output "redis_subnet_ids" {
-  value = [
-    aws_subnet.subnets["snet-prod-pve-1a"].id,
-    aws_subnet.subnets["snet-prod-pve-1b"].id,
-  ]
-}
+#output "redis_subnet_ids" {
+#  value = [
+#    aws_subnet.subnets["snet-prd-pve-1a"].id,
+#    aws_subnet.subnets["snet-prd-pve-1b"].id,
+#  ]
+#}
