@@ -1,0 +1,63 @@
+# Gerador de tráfego para demonstrar SLIs, burn rate e alertas. Não faz parte do Argo CD:
+#   kubectl apply -k k8s/load-test     # inicia
+#   kubectl -n application logs -f job/donation-load-test
+#   kubectl delete -k k8s/load-test    # remove (necessário antes de rodar de novo)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: donation-load-test
+  labels:
+    app.kubernetes.io/name: donation-load-test
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: donation-load-test
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: k6
+          image: grafana/k6:1.8.3
+          imagePullPolicy: IfNotPresent
+          args: ["run", "--quiet", "/scripts/donation-slo.js"]
+          env:
+            - name: TARGET
+              value: http://donation-service.application.svc.cluster.local
+            - name: RATE
+              value: "5"
+            - name: DURATION
+              value: 15m
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: donation-load-test-script
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

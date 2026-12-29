@@ -100,12 +100,15 @@ func (m *httpMetrics) middleware(next http.Handler) http.Handler {
 	})
 }
 
-// handler monta a cadeia: OpenTelemetry (traces) → métricas Prometheus → rotas da aplicação.
+// handler monta a cadeia: OpenTelemetry (traces) → métricas Prometheus → injeção de falhas → rotas.
 func (a *App) handler(m *httpMetrics) http.Handler {
 	mux := a.routes()
 	mux.Handle("/metrics", promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{}))
 
-	return otelhttp.NewHandler(m.middleware(mux), serviceName,
+	// A injeção de falhas fica dentro das métricas: os erros simulados contam no SLI
+	inner := newFaultInjectorFromEnv().middleware(mux)
+
+	return otelhttp.NewHandler(m.middleware(inner), serviceName,
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 			return r.Method + " " + routeLabel(r.URL.Path)
 		}),

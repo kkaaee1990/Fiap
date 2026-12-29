@@ -1,0 +1,72 @@
+name: "📈 Observabilidade · Validação (SLO, alertas e dashboards)"
+
+on:
+  push:
+    branches: [develop, staging, main]
+    paths:
+      - "eks/prometheus/**"
+      - "eks/grafana/**"
+      - "docs/sre/tools/**"
+      - ".github/workflows/observability-validate.yml"
+  pull_request:
+    branches: [develop, staging, main]
+    paths:
+      - "eks/prometheus/**"
+      - "eks/grafana/**"
+      - "docs/sre/tools/**"
+      - ".github/workflows/observability-validate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROMETHEUS_IMAGE: prom/prometheus:v3.17.0
+  ALERTMANAGER_IMAGE: prom/alertmanager:v0.35.1
+
+jobs:
+  validate:
+    name: "📈 promtool + amtool + dashboards"
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🧮 Regras SLO e dashboard em dia com os geradores
+        run: |
+          pip install --quiet pyyaml
+          python3 docs/sre/tools/generate_rules.py --check
+          python3 docs/sre/tools/generate_dashboard.py --check
+
+      - name: 📤 Extrair regras e config do values.yaml
+        run: |
+          mkdir -p /tmp/obs
+          yq '.serverFiles."recording_rules.yml"' eks/prometheus/values.yaml > /tmp/obs/recording.yml
+          yq '.serverFiles."alerting_rules.yml"'  eks/prometheus/values.yaml > /tmp/obs/alerting.yml
+          yq '.alertmanager.config'               eks/prometheus/values.yaml > /tmp/obs/alertmanager.yml
+          cp eks/prometheus/tests/*.test.yml /tmp/obs/
+          chmod -R a+rX /tmp/obs
+
+      - name: ✅ promtool check rules
+        run: docker run --rm -v /tmp/obs:/w --entrypoint promtool "$PROMETHEUS_IMAGE" check rules /w/recording.yml /w/alerting.yml
+
+      - name: 🧪 promtool test rules (cenários de incidente)
+        run: docker run --rm -v /tmp/obs:/w -w /w --entrypoint promtool "$PROMETHEUS_IMAGE" test rules slo-donation-service.test.yml
+
+      - name: ✅ amtool check-config
+        run: docker run --rm -v /tmp/obs:/w --entrypoint amtool "$ALERTMANAGER_IMAGE" check-config /w/alertmanager.yml
+
+      - name: ✅ Dashboards do Grafana (JSON válido)
+        run: |
+          python3 - <<'PY'
+          import glob, json, yaml
+          for doc in yaml.safe_load_all(open("eks/grafana/dashboards.yaml")):
+              for name, body in doc["data"].items():
+                  json.loads(body)
+                  print("ok", name)
+          for f in glob.glob("eks/grafana/dashboards/*.json"):
+              json.load(open(f))
+              print("ok", f)
+          PY

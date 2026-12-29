@@ -7,42 +7,36 @@ alertmanager:
     storageClass: "gp3"
     storageClassName: "gp3"
     size: 2Gi
-# Configurar as regras de alertas via helm
-#  alertmanager.yml:
-#    route:
-#      receiver: 'fiap-team'
-#      group_by: ['alertname', 'service', 'severity']
-#      group_wait: 30s
-#      group_interval: 1m
-#      repeat_interval: 4h
-#      routes:
-#        - match:
-#            severity: critical
-#          receiver: 'pagerduty-fiap'
-#        - match:
-#            severity: warning
-#          receiver: 'slack-fiap'
-#    receivers:
-#      - name: 'fiap-team'
-#      - name: 'pagerduty-fiap'
-#        pagerduty_configs:
-#          - service_key: '<PAGERDUTY_INTEGRATION_KEY>'
-#            send_resolved: true
-#      - name: 'slack-fiap'
-#        slack_configs:
-#          - api_url: '<SLACK_WEBHOOK_URL>'
-#            channel: '#alerts-fiap'
-#            title: '{{ .CommonLabels.alertname }}'
-#            text: '{{ .CommonAnnotations.description }}'
-#            send_resolved: true
-#      - name: 'self-heal-gh'
-#        webhook_configs:
-#          - url: 'https://api.github.com/repos/rmvinicius/solidarytech-phase5/dispatches/fiap-5xx-alert'
-#            http_config:
-#              authorization:
-#                type: Bearer
-#                credentials: '<GITHUB_PAT_WITH_REPO_SCOPE>'
-#            send_resolved: false
+  # Roteamento por severidade e supressão de ruído. Os destinos (webhook/Slack/e-mail)
+  # entram na etapa de ITSM; por ora os alertas ficam visíveis no Alertmanager e no Grafana.
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: default
+      group_by: [alertname, service, slo]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - matchers: ['severity="critical"']
+          receiver: sre-oncall
+          group_wait: 10s
+          repeat_interval: 1h
+        - matchers: ['severity="warning"']
+          receiver: sre-ticket
+    inhibit_rules:
+      # Se o budget queima rápido (page), não repete o aviso de erosão lenta (ticket) do mesmo SLO
+      - source_matchers: ['severity="critical"']
+        target_matchers: ['severity="warning"']
+        equal: [service, slo]
+      # Serviço fora do ar já explica a queima de budget
+      - source_matchers: ['alertname="DonationServiceDown"']
+        target_matchers: ['service="donation-service"', 'alertname=~"DonationService.*Burn"']
+    receivers:
+      - name: default
+      - name: sre-oncall
+      - name: sre-ticket
 
 kube-state-metrics:
   enabled: true
@@ -62,12 +56,13 @@ server:
     scrape_timeout: 10s
     evaluation_interval: 1m
   replicaCount: 1
-  retention: 7d
+  # SLO de 30 dias precisa de pelo menos 30d de histórico (+ margem)
+  retention: 35d
   persistentVolume:
     enabled: true
     accessModes:
       - ReadWriteOnce
-    size: 8Gi
+    size: 10Gi
     storageClass: "gp3"
   service:
     type: ClusterIP
@@ -118,28 +113,345 @@ extraScrapeConfigs: |
         action: replace
         target_label: app
 
-# Configurar alert rules direto via helm
-#serverFiles:
-#  alerting_rules.yml:
-#    groups:
-#      - name: solidarytech-phase5.errors
-#        rules:
-#          - alert: High5xxErrorRate
-#            expr: >
-#              (
-#                sum(rate(http_requests_total{status=~"5.."}[5m])) +
-#                sum(rate(flask_http_request_total{status=~"5.."}[5m]))
-#              ) /
-#              clamp_min(
-#                sum(rate(http_requests_total[5m])) +
-#                sum(rate(flask_http_request_total[5m])),
-#                1
-#              ) > 0.05
-#            for: 2m
-#            labels:
-#              severity: critical
-#              service: auth-service
-#            annotations:
-#              summary: "High 5xx error rate on {{ $labels.service }}"
-#              description: "5xx error rate is {{ $value | printf \"%.2%%\" }} (> 5%) over the last 5 minutes, sustained for 2m."
-#              runbook_url: "https://github.com/rmvinicius/solidarytech-phase5/blob/main/.github/workflows/runbook-alertmanager.yml"
+# ---------------------------------------------------------------------------
+# SLOs do donation-service (docs/sre/README.md)
+#   disponibilidade: 99,9% das requisições em /donations sem 5xx (30 dias)
+#   latência:        99% das requisições em /donations em até 300 ms (30 dias)
+# Regras geradas por docs/sre/tools/generate_rules.py — edite o gerador, não este bloco.
+# Testes: eks/prometheus/tests/slo-donation-service.test.yml (promtool, no CI)
+# ---------------------------------------------------------------------------
+serverFiles:
+  recording_rules.yml:
+    groups:
+    - name: slo-donation-service-sli-short
+      interval: 30s
+      rules:
+      - record: slo:sli_error:ratio_rate5m
+        expr: |-
+          (sum(rate(http_requests_total{service="donation-service",path="/donations",status=~"5.."}[5m])) or vector(0))
+          /
+          sum(rate(http_requests_total{service="donation-service",path="/donations"}[5m]))
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:sli_error:ratio_rate30m
+        expr: |-
+          (sum(rate(http_requests_total{service="donation-service",path="/donations",status=~"5.."}[30m])) or vector(0))
+          /
+          sum(rate(http_requests_total{service="donation-service",path="/donations"}[30m]))
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:sli_error:ratio_rate1h
+        expr: |-
+          (sum(rate(http_requests_total{service="donation-service",path="/donations",status=~"5.."}[1h])) or vector(0))
+          /
+          sum(rate(http_requests_total{service="donation-service",path="/donations"}[1h]))
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:sli_error:ratio_rate2h
+        expr: |-
+          (sum(rate(http_requests_total{service="donation-service",path="/donations",status=~"5.."}[2h])) or vector(0))
+          /
+          sum(rate(http_requests_total{service="donation-service",path="/donations"}[2h]))
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:sli_error:ratio_rate6h
+        expr: |-
+          (sum(rate(http_requests_total{service="donation-service",path="/donations",status=~"5.."}[6h])) or vector(0))
+          /
+          sum(rate(http_requests_total{service="donation-service",path="/donations"}[6h]))
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:sli_error:ratio_rate5m
+        expr: |-
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{service="donation-service",path="/donations",le="0.3"}[5m]))
+            /
+            sum(rate(http_request_duration_seconds_count{service="donation-service",path="/donations"}[5m]))
+          )
+        labels:
+          service: donation-service
+          slo: latency
+      - record: slo:sli_error:ratio_rate30m
+        expr: |-
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{service="donation-service",path="/donations",le="0.3"}[30m]))
+            /
+            sum(rate(http_request_duration_seconds_count{service="donation-service",path="/donations"}[30m]))
+          )
+        labels:
+          service: donation-service
+          slo: latency
+      - record: slo:sli_error:ratio_rate1h
+        expr: |-
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{service="donation-service",path="/donations",le="0.3"}[1h]))
+            /
+            sum(rate(http_request_duration_seconds_count{service="donation-service",path="/donations"}[1h]))
+          )
+        labels:
+          service: donation-service
+          slo: latency
+      - record: slo:sli_error:ratio_rate2h
+        expr: |-
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{service="donation-service",path="/donations",le="0.3"}[2h]))
+            /
+            sum(rate(http_request_duration_seconds_count{service="donation-service",path="/donations"}[2h]))
+          )
+        labels:
+          service: donation-service
+          slo: latency
+      - record: slo:sli_error:ratio_rate6h
+        expr: |-
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{service="donation-service",path="/donations",le="0.3"}[6h]))
+            /
+            sum(rate(http_request_duration_seconds_count{service="donation-service",path="/donations"}[6h]))
+          )
+        labels:
+          service: donation-service
+          slo: latency
+    - name: slo-donation-service-sli-long
+      interval: 5m
+      rules:
+      - record: slo:sli_error:ratio_rate1d
+        expr: |-
+          (sum(rate(http_requests_total{service="donation-service",path="/donations",status=~"5.."}[1d])) or vector(0))
+          /
+          sum(rate(http_requests_total{service="donation-service",path="/donations"}[1d]))
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:sli_error:ratio_rate3d
+        expr: |-
+          (sum(rate(http_requests_total{service="donation-service",path="/donations",status=~"5.."}[3d])) or vector(0))
+          /
+          sum(rate(http_requests_total{service="donation-service",path="/donations"}[3d]))
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:sli_error:ratio_rate30d
+        expr: |-
+          (sum(rate(http_requests_total{service="donation-service",path="/donations",status=~"5.."}[30d])) or vector(0))
+          /
+          sum(rate(http_requests_total{service="donation-service",path="/donations"}[30d]))
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:sli_error:ratio_rate1d
+        expr: |-
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{service="donation-service",path="/donations",le="0.3"}[1d]))
+            /
+            sum(rate(http_request_duration_seconds_count{service="donation-service",path="/donations"}[1d]))
+          )
+        labels:
+          service: donation-service
+          slo: latency
+      - record: slo:sli_error:ratio_rate3d
+        expr: |-
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{service="donation-service",path="/donations",le="0.3"}[3d]))
+            /
+            sum(rate(http_request_duration_seconds_count{service="donation-service",path="/donations"}[3d]))
+          )
+        labels:
+          service: donation-service
+          slo: latency
+      - record: slo:sli_error:ratio_rate30d
+        expr: |-
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{service="donation-service",path="/donations",le="0.3"}[30d]))
+            /
+            sum(rate(http_request_duration_seconds_count{service="donation-service",path="/donations"}[30d]))
+          )
+        labels:
+          service: donation-service
+          slo: latency
+    - name: slo-donation-service-budget
+      interval: 1m
+      rules:
+      - record: slo:objective:ratio
+        expr: '0.999'
+        labels:
+          service: donation-service
+          slo: availability
+      - record: slo:objective:ratio
+        expr: '0.99'
+        labels:
+          service: donation-service
+          slo: latency
+      - record: slo:error_budget_remaining:ratio
+        expr: |-
+          1 - (
+            slo:sli_error:ratio_rate30d
+            /
+            on(service, slo) (1 - slo:objective:ratio)
+          )
+      - record: slo:burn_rate:ratio_rate1h
+        expr: slo:sli_error:ratio_rate1h / on(service, slo) (1 - slo:objective:ratio)
+      - record: slo:burn_rate:ratio_rate6h
+        expr: slo:sli_error:ratio_rate6h / on(service, slo) (1 - slo:objective:ratio)
+      - record: slo:burn_rate:ratio_rate3d
+        expr: slo:sli_error:ratio_rate3d / on(service, slo) (1 - slo:objective:ratio)
+  alerting_rules.yml:
+    groups:
+    - name: slo-donation-service-alerts
+      rules:
+      - alert: DonationServiceAvailabilityFastBurn
+        expr: |-
+          slo:sli_error:ratio_rate1h{service="donation-service",slo="availability"} > 0.0144
+          and
+          slo:sli_error:ratio_rate5m{service="donation-service",slo="availability"} > 0.0144
+        for: 2m
+        labels:
+          severity: critical
+          service: donation-service
+          slo: availability
+          team: sre
+        annotations:
+          summary: Disponibilidade do donation-service consumindo o Error Budget 14.4x mais rápido que o sustentável
+          description: 'Burn rate > 14.4x nas janelas de 1h e 5m (2% do budget mensal em 1h). Taxa de eventos ruins em 1h: {{ $value | humanizePercentage }} (SLO 99.9%).'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-availability.md
+          dashboard: solidarytech-sre-slo
+      - alert: DonationServiceAvailabilitySlowBurn
+        expr: |-
+          slo:sli_error:ratio_rate6h{service="donation-service",slo="availability"} > 0.006
+          and
+          slo:sli_error:ratio_rate30m{service="donation-service",slo="availability"} > 0.006
+        for: 15m
+        labels:
+          severity: critical
+          service: donation-service
+          slo: availability
+          team: sre
+        annotations:
+          summary: Disponibilidade do donation-service consumindo o Error Budget 6x mais rápido que o sustentável
+          description: 'Burn rate > 6x nas janelas de 6h e 30m (5% do budget mensal em 6h). Taxa de eventos ruins em 6h: {{ $value | humanizePercentage }} (SLO 99.9%).'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-availability.md
+          dashboard: solidarytech-sre-slo
+      - alert: DonationServiceAvailabilityBudgetErosion
+        expr: |-
+          slo:sli_error:ratio_rate3d{service="donation-service",slo="availability"} > 0.001
+          and
+          slo:sli_error:ratio_rate6h{service="donation-service",slo="availability"} > 0.001
+        for: 1h
+        labels:
+          severity: warning
+          service: donation-service
+          slo: availability
+          team: sre
+        annotations:
+          summary: Disponibilidade do donation-service consumindo o Error Budget 1x mais rápido que o sustentável
+          description: 'Burn rate > 1x nas janelas de 3d e 6h (10% do budget mensal em 3 dias). Taxa de eventos ruins em 3d: {{ $value | humanizePercentage }} (SLO 99.9%).'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-availability.md
+          dashboard: solidarytech-sre-slo
+      - alert: DonationServiceLatencyFastBurn
+        expr: |-
+          slo:sli_error:ratio_rate1h{service="donation-service",slo="latency"} > 0.144
+          and
+          slo:sli_error:ratio_rate5m{service="donation-service",slo="latency"} > 0.144
+        for: 2m
+        labels:
+          severity: critical
+          service: donation-service
+          slo: latency
+          team: sre
+        annotations:
+          summary: Latência do donation-service consumindo o Error Budget 14.4x mais rápido que o sustentável
+          description: 'Burn rate > 14.4x nas janelas de 1h e 5m (2% do budget mensal em 1h). Taxa de eventos ruins em 1h: {{ $value | humanizePercentage }} (SLO 99%).'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-latency.md
+          dashboard: solidarytech-sre-slo
+      - alert: DonationServiceLatencySlowBurn
+        expr: |-
+          slo:sli_error:ratio_rate6h{service="donation-service",slo="latency"} > 0.06
+          and
+          slo:sli_error:ratio_rate30m{service="donation-service",slo="latency"} > 0.06
+        for: 15m
+        labels:
+          severity: critical
+          service: donation-service
+          slo: latency
+          team: sre
+        annotations:
+          summary: Latência do donation-service consumindo o Error Budget 6x mais rápido que o sustentável
+          description: 'Burn rate > 6x nas janelas de 6h e 30m (5% do budget mensal em 6h). Taxa de eventos ruins em 6h: {{ $value | humanizePercentage }} (SLO 99%).'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-latency.md
+          dashboard: solidarytech-sre-slo
+      - alert: DonationServiceLatencyBudgetErosion
+        expr: |-
+          slo:sli_error:ratio_rate3d{service="donation-service",slo="latency"} > 0.01
+          and
+          slo:sli_error:ratio_rate6h{service="donation-service",slo="latency"} > 0.01
+        for: 1h
+        labels:
+          severity: warning
+          service: donation-service
+          slo: latency
+          team: sre
+        annotations:
+          summary: Latência do donation-service consumindo o Error Budget 1x mais rápido que o sustentável
+          description: 'Burn rate > 1x nas janelas de 3d e 6h (10% do budget mensal em 3 dias). Taxa de eventos ruins em 3d: {{ $value | humanizePercentage }} (SLO 99%).'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-latency.md
+          dashboard: solidarytech-sre-slo
+      - alert: DonationServiceErrorBudgetLow
+        expr: slo:error_budget_remaining:ratio{service="donation-service"} < 0.25
+        for: 15m
+        labels:
+          severity: warning
+          service: donation-service
+          team: sre
+        annotations:
+          summary: Error Budget do SLO {{ $labels.slo }} abaixo de 25%
+          description: 'Restam {{ $value | humanizePercentage }} do Error Budget de 30 dias. Política: priorizar confiabilidade e reduzir mudanças arriscadas.'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/error-budget-policy.md
+      - alert: DonationServiceErrorBudgetExhausted
+        expr: slo:error_budget_remaining:ratio{service="donation-service"} <= 0
+        for: 5m
+        labels:
+          severity: critical
+          service: donation-service
+          team: sre
+        annotations:
+          summary: Error Budget do SLO {{ $labels.slo }} esgotado
+          description: 'O SLO de 30 dias foi violado. Política: congelar deploys de features até o budget voltar a ficar positivo.'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/error-budget-policy.md
+      - alert: DonationServiceDown
+        expr: sum(up{service="donation-service"}) == 0 or absent(up{service="donation-service"})
+        for: 2m
+        labels:
+          severity: critical
+          service: donation-service
+          team: sre
+        annotations:
+          summary: Nenhum pod do donation-service respondendo ao Prometheus
+          description: Todos os alvos de scrape do donation-service estão fora (ou não existem) há 2 minutos.
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/donation-service-down.md
+      - alert: ApplicationPodCrashLooping
+        expr: increase(kube_pod_container_status_restarts_total{namespace="application"}[15m]) > 3
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: Pod {{ $labels.pod }} reiniciando repetidamente
+          description: '{{ $value | humanize }} reinícios em 15 minutos no container {{ $labels.container }}.'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/donation-service-down.md
+      - alert: ApplicationHPAMaxedOut
+        expr: |-
+          kube_horizontalpodautoscaler_status_current_replicas{namespace="application"}
+          >= on(namespace, horizontalpodautoscaler)
+          kube_horizontalpodautoscaler_spec_max_replicas{namespace="application"}
+        for: 15m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: HPA {{ $labels.horizontalpodautoscaler }} no limite máximo de réplicas
+          description: 'Sem folga para novos picos de acesso há 15 minutos: avaliar maxReplicas ou capacidade dos nós.'
+          runbook_url: https://github.com/kkaaee1990/Fiap/blob/main/docs/sre/runbooks/slo-latency.md

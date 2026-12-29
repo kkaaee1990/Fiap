@@ -12,8 +12,8 @@
 
 ## Fase 5 — Hackathon
 
-- [ ] **SRE**: documentar SLIs/SLOs/SLA do `donation-service` e validar o dashboard de Error Budget com tráfego real
-- [ ] **SRE**: regras de alerta (Prometheus/New Relic) e evidência de redução de MTTR
+- [x] **SRE**: SLIs/SLOs/SLA do `donation-service`, política de Error Budget, alertas de burn rate e runbooks ([docs/sre](docs/sre/README.md))
+- [ ] **SRE**: rodar o game day no cluster (k6 + injeção de falhas) e capturar evidências: dashboard, alerta disparando, MTTD/MTTR
 - [ ] **FinOps**: rightsizing com métricas reais (`k8s/*/deployment.yaml`), forecast mensal e recomendação (ex.: desligar o Redis)
 - [ ] **AIOps**: ativar Applied Intelligence / detecção de anomalias no New Relic
 - [ ] **ITSM**: desenhar o ciclo de vida do incidente (detecção → post-mortem → comunicação)
