@@ -16,7 +16,7 @@ image:
   pullPolicy: IfNotPresent
 configmap:
   PORT: "8082"
-  AWS_SQS_URL: "https://sqs.us-east-1.amazonaws.com/566588798505/queue-toggle-master"
+  AWS_SQS_URL: "https://sqs.us-east-1.amazonaws.com/668297135165/sqs-dev-solidary-donations"
   AWS_ENDPOINT_URL_SQS: "https://sqs.us-east-1.amazonaws.com"
   AWS_REGION: "us-east-1"
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy.monitoring.svc.cluster.local:4318"
@@ -62,13 +62,14 @@ hpa:
 keda:
   enabled: true
   type: aws-sqs-queue
-  minReplicaCount: 0
+  # Serviço HTTP: com 0, a API sai do ar quando a fila esvazia
+  minReplicaCount: 1
   maxReplicaCount: 5
   cooldownPeriod: 30
   pollingInterval: 10
   queueLength: "5"
   awsRegion: "us-east-1"
-  queueURL: "solidarytech-donations"
+  queueURL: "https://sqs.us-east-1.amazonaws.com/668297135165/sqs-dev-solidary-donations"
   awsAccessKeyId: ""
   awsSecretAccessKey: ""
   awsSessionToken: ""
