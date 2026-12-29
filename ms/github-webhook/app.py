@@ -183,7 +183,9 @@ def webhook():
                 "alertname": alertname,
                 "status": data.get("status", ""),
                 "summary": alert_annotations.get("summary", "") or common_annotations.get("summary", ""),
-                "description": alert_annotations.get("description", "") or common_annotations.get("description", "")
+                "description": alert_annotations.get("description", "") or common_annotations.get("description", ""),
+                # Início do disparo: o runbook usa para medir o tempo de resposta
+                "starts_at": alert.get("startsAt", "")
             }
         }
 

@@ -7,42 +7,25 @@ alertmanager:
     storageClass: "gp3"
     storageClassName: "gp3"
     size: 2Gi
-# Configurar as regras de alertas via helm
-#  alertmanager.yml:
-#    route:
-#      receiver: 'fiap-team'
-#      group_by: ['alertname', 'service', 'severity']
-#      group_wait: 30s
-#      group_interval: 1m
-#      repeat_interval: 4h
-#      routes:
-#        - match:
-#            severity: critical
-#          receiver: 'pagerduty-fiap'
-#        - match:
-#            severity: warning
-#          receiver: 'slack-fiap'
-#    receivers:
-#      - name: 'fiap-team'
-#      - name: 'pagerduty-fiap'
-#        pagerduty_configs:
-#          - service_key: '<PAGERDUTY_INTEGRATION_KEY>'
-#            send_resolved: true
-#      - name: 'slack-fiap'
-#        slack_configs:
-#          - api_url: '<SLACK_WEBHOOK_URL>'
-#            channel: '#alerts-fiap'
-#            title: '{{ .CommonLabels.alertname }}'
-#            text: '{{ .CommonAnnotations.description }}'
-#            send_resolved: true
-#      - name: 'self-heal-gh'
-#        webhook_configs:
-#          - url: 'https://api.github.com/repos/rmvinicius/solidarytech-phase5/dispatches/fiap-5xx-alert'
-#            http_config:
-#              authorization:
-#                type: Bearer
-#                credentials: '<GITHUB_PAT_WITH_REPO_SCOPE>'
-#            send_resolved: false
+  config:
+    route:
+      receiver: default
+      group_by: [alertname, service]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        # Só alertas marcados com automation=restart acionam o restart automático
+        - matchers: ['automation="restart"']
+          receiver: self-heal
+          group_wait: 10s
+    receivers:
+      # Slack e PagerDuty continuam nos contact points do Grafana
+      - name: default
+      - name: self-heal
+        webhook_configs:
+          - url: http://github-webhook-svc.monitoring.svc.cluster.local:8080/webhook
+            send_resolved: false
 
 kube-state-metrics:
   enabled: true
@@ -113,28 +96,36 @@ extraScrapeConfigs: |
         action: replace
         target_label: app
 
-# Configurar alert rules direto via helm
-#serverFiles:
-#  alerting_rules.yml:
-#    groups:
-#      - name: solidarytech-phase5.errors
-#        rules:
-#          - alert: High5xxErrorRate
-#            expr: >
-#              (
-#                sum(rate(http_requests_total{status=~"5.."}[5m])) +
-#                sum(rate(flask_http_request_total{status=~"5.."}[5m]))
-#              ) /
-#              clamp_min(
-#                sum(rate(http_requests_total[5m])) +
-#                sum(rate(flask_http_request_total[5m])),
-#                1
-#              ) > 0.05
-#            for: 2m
-#            labels:
-#              severity: critical
-#              service: auth-service
-#            annotations:
-#              summary: "High 5xx error rate on {{ $labels.service }}"
-#              description: "5xx error rate is {{ $value | printf \"%.2%%\" }} (> 5%) over the last 5 minutes, sustained for 2m."
-#              runbook_url: "https://github.com/rmvinicius/solidarytech-phase5/blob/main/.github/workflows/runbook-alertmanager.yml"
+serverFiles:
+  alerting_rules.yml:
+    groups:
+      - name: donation-service
+        rules:
+          - alert: DonationServiceHigh5xx
+            expr: |-
+              sum(rate(http_requests_total{service="donation-service",status=~"5.."}[5m]))
+              /
+              sum(rate(http_requests_total{service="donation-service"}[5m]))
+              > 0.05
+            for: 2m
+            labels:
+              severity: critical
+              automation: restart
+              service: donation-service
+              app: donation-service
+              namespace: application
+            annotations:
+              summary: "donation-service com mais de 5% de erros 5xx"
+              description: "Taxa de erro em {{ $value | humanizePercentage }} nos últimos 5 minutos."
+          # Sem pod não há requisição para contar, e o alerta de 5xx não dispara.
+          # Não reinicia sozinho: pod que não sobe precisa de diagnóstico.
+          - alert: DonationServiceDown
+            expr: absent(up{service="donation-service"} == 1)
+            for: 2m
+            labels:
+              severity: critical
+              service: donation-service
+              namespace: application
+            annotations:
+              summary: "Nenhum pod do donation-service responde ao Prometheus"
+              description: "Verifique kubectl get pods -n application e os logs no Loki."

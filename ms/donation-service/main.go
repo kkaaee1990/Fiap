@@ -157,7 +157,10 @@ func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", a.HealthHandler)
 	mux.HandleFunc("/donations", a.DonationHandler)
-	return newHTTPHandler(mux)
+
+	m := newHTTPMetrics()
+	mux.Handle("/metrics", m.handler())
+	return newHTTPHandler(m.middleware(mux))
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

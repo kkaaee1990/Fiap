@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: github-webhook
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/rmvinicius/fiap-phase5.git
+    targetRevision: develop
+    path: helm/microservice
+    helm:
+      valueFiles:
+        - ../../ms/github-webhook/deploy/values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - RespectIgnoreDifferences=true
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true  
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  revisionHistoryLimit: 3
+  # GH_PAT é criado manualmente no cluster: o Argo CD não pode sobrescrever o Secret
+  ignoreDifferences:
+    - group: ""
+      kind: Secret
+      name: github-webhook-secrets
+      jsonPointers:
+        - /data
