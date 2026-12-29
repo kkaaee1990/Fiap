@@ -12,7 +12,7 @@ A execução do Terraform provisiona os seguintes recursos na região definida p
 | `ec2` | 1 instância EC2 (Amazon Linux 2023, `t3.micro`) na sub-rede pública com security group público |
 | `sqs` | Fila SQS com `max_receive_count` configurado (comportamento de DLQ via redrive) |
 | `rds` | 3 instâncias RDS PostgreSQL: `ngo_db`, `donation_db`, `grafana_db` na sub-rede privada |
-| `eks` | Cluster EKS com node group (capacity type SPOT) nas sub-redes EKS |
+| `eks` | Cluster EKS com node group (capacity type por ambiente: `ON_DEMAND` em `prd`, `SPOT` em `dev` e `dr`) nas sub-redes EKS |
 | `dynamodb` | Tabela DynamoDB com billing mode provisionado ou sob demanda |
 | `ecr` | Repositórios ECR: `ngo-service`, `donation-service`, `volunteer-service` (e `helm/microservice` no prd) |
 | `redis` | Comentado em `main.tf`; não é provisionado atualmente |

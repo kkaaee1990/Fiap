@@ -20,6 +20,32 @@ resource "aws_eks_cluster" "main" {
   }
 }
 
+# As tags do node group não chegam às instâncias EC2 nem aos discos que o EKS cria.
+# O launch template aplica as tags de FinOps (default_tags) aos dois.
+data "aws_default_tags" "current" {}
+
+resource "aws_launch_template" "nodes" {
+  for_each = { for ng in var.eks_node_groups : ng.name => ng }
+
+  name_prefix = "${each.value.name}-"
+
+  # Mesmos valores que o EKS usa sem launch template
+  metadata_options {
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+
+  dynamic "tag_specifications" {
+    for_each = ["instance", "volume"]
+    content {
+      resource_type = tag_specifications.value
+      tags = merge(data.aws_default_tags.current.tags, {
+        Name = each.value.name
+      })
+    }
+  }
+}
+
 # Node groups
 resource "aws_eks_node_group" "nodes" {
   for_each = { for ng in var.eks_node_groups : ng.name => ng }
@@ -37,6 +63,11 @@ resource "aws_eks_node_group" "nodes" {
 
   update_config {
     max_unavailable = 1
+  }
+
+  launch_template {
+    id      = aws_launch_template.nodes[each.key].id
+    version = aws_launch_template.nodes[each.key].latest_version
   }
 
   instance_types = [each.value.instance_type]
