@@ -145,7 +145,7 @@ eks_node_groups = [
 ]
 eks_role_arn      = "arn:aws:iam::668297135165:role/LabRole"
 eks_principal_arn = "arn:aws:iam::668297135165:role/voclabs"
-eks_capacity_type = "SPOT"
+eks_capacity_type = "ON_DEMAND"
 
 ### DYNAMODB
 dynamodb_table_name     = "prd-solidarytechvolunteers"
