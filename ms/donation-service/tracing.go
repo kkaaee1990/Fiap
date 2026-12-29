@@ -109,6 +109,10 @@ func newHTTPHandler(mux http.Handler) http.Handler {
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 			return r.Method + " " + r.URL.Path
 		}),
+		// O scrape do Prometheus não vira trace
+		otelhttp.WithFilter(func(r *http.Request) bool {
+			return r.URL.Path != "/metrics"
+		}),
 	)
 }
 
@@ -127,7 +131,7 @@ func requestLogger(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 
-		if r.URL.Path == "/health" {
+		if isProbe(r.URL.Path) {
 			next.ServeHTTP(rec, r.WithContext(ctx))
 			return
 		}

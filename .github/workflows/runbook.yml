@@ -7,14 +7,18 @@ on:
     inputs:
       service:
         description: "Service to restart"
-        required: false
+        required: true
       namespace:
         description: "Kubernetes namespace"
         required: false
 
+# Um restart por vez para cada serviço
+concurrency:
+  group: restart-${{ github.event.client_payload.app || inputs.service }}
+
 jobs:
   restart:
-    name: "Restart ${{ github.event.client_payload.app }}"
+    name: "Restart ${{ github.event.client_payload.app || inputs.service }}"
     runs-on: [self-hosted, eks, private]
     steps:
       - name: 🔧 Configure AWS
@@ -34,9 +38,31 @@ jobs:
 
       - name: 🔄 Restart failing service
         env:
-          SERVICE: ${{ github.event.client_payload.app }}
+          SERVICE: ${{ github.event.client_payload.app || inputs.service }}
           NAMESPACE: ${{ github.event.client_payload.namespace || inputs.namespace || 'application' }}
         run: |
           echo "Restarting $SERVICE in namespace $NAMESPACE"
-          kubectl rollout restart deployment/$SERVICE -n $NAMESPACE
-          kubectl rollout status deployment/$SERVICE -n $NAMESPACE --timeout=300s
+          kubectl rollout restart "deployment/$SERVICE" -n "$NAMESPACE"
+          kubectl rollout status "deployment/$SERVICE" -n "$NAMESPACE" --timeout=300s
+
+      - name: ⏱️ Registrar tempo de resposta
+        if: always()
+        env:
+          SERVICE: ${{ github.event.client_payload.app || inputs.service }}
+          ALERTNAME: ${{ github.event.client_payload.alertname || 'execução manual' }}
+          STARTS_AT: ${{ github.event.client_payload.starts_at }}
+          RESULT: ${{ job.status }}
+        run: |
+          NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          {
+            echo "### Runbook: restart de $SERVICE"
+            echo "- Alerta: $ALERTNAME"
+            echo "- Resultado do rollout: $RESULT"
+            echo "- Fim do restart: $NOW"
+            if [ -n "$STARTS_AT" ]; then
+              echo "- Alerta disparado em: $STARTS_AT"
+              echo "- Do disparo ao fim do restart: $(( $(date -u +%s) - $(date -u -d "$STARTS_AT" +%s) )) s"
+            fi
+            echo ""
+            echo "O fim do restart não prova a recuperação: confirme no dashboard de SLO."
+          } >> "$GITHUB_STEP_SUMMARY"

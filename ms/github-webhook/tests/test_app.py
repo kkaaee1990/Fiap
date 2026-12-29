@@ -49,6 +49,7 @@ class TestWebhook:
                         "namespace": "application",
                         "alertname": "High5xxErrorRate"
                     },
+                    "startsAt": "2026-12-29T12:00:00Z",
                     "annotations": {
                         "summary": "Summary text",
                         "description": "Description text"
@@ -72,6 +73,7 @@ class TestWebhook:
             assert kwargs["headers"]["Authorization"] == "Bearer test-token"
             body = kwargs["json"]
             assert body["client_payload"]["service"] == "auth-service"
+            assert body["client_payload"]["starts_at"] == "2026-12-29T12:00:00Z"
             assert body["client_payload"]["alertname"] == "High5xxErrorRate"
 
     def test_webhook_dispatch_failure(self, client):

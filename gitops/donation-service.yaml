@@ -13,7 +13,7 @@ spec:
     path: helm/microservice
     helm:
       valueFiles:
-        - ../ms/donation-service/deploy/values.yaml
+        - ../../ms/donation-service/deploy/values.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: application
